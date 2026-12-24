@@ -1,0 +1,23 @@
+# your own settings, tokens and data: these never go to GitHub
+my-setup.conf
+cadforge.json
+embron.conf
+!laptop/embron.conf
+from-desktop.txt
+embron-laptop.txt
+.env
+*.db
+*.db-*
+*.log
+*.key
+*.pem
+jobs/
+uploads/
+
+# made by tools
+__pycache__/
+*.pyc
+venv/
+.venv/
+.DS_Store
+Thumbs.db

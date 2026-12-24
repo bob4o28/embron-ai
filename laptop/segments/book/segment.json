@@ -1,0 +1,44 @@
+{
+  "id": "book",
+  "name": "Books",
+  "order": 40,
+  "about": "Ask the books you loaded into LightRAG. Answers come only from their pages.",
+  "needs": [
+    "desktop"
+  ],
+  "worker_task": "book",
+  "commands": [
+    "book",
+    "books",
+    "rag",
+    "doc"
+  ],
+  "route": "answer a question from the books / documents loaded in LightRAG",
+  "actions": [
+    {
+      "id": "ask",
+      "label": "Ask the books",
+      "fields": [
+        {
+          "name": "text",
+          "type": "long",
+          "label": "Your question",
+          "required": true,
+          "rows": 3,
+          "examples": [
+            "What does chapter 6 say about the normal distribution?"
+          ]
+        }
+      ]
+    }
+  ],
+  "job_actions": [
+    {
+      "id": "again",
+      "label": "Run again"
+    }
+  ],
+  "help": [
+    "book <question>  - ask your books"
+  ]
+}

@@ -1,0 +1,58 @@
+{
+  "id": "photos",
+  "name": "Photo editing",
+  "order": 30,
+  "about": "Edit a shoot in your own style with LightCraft. Originals are never changed.",
+  "needs": [
+    "desktop"
+  ],
+  "worker_task": "photos",
+  "commands": [
+    "photos",
+    "photo",
+    "edit-photos"
+  ],
+  "route": "edit / retouch / colour-grade photos from a shoot in the owner's own style (LightCraft)",
+  "actions": [
+    {
+      "id": "folder",
+      "label": "Edit a folder",
+      "fields": [
+        {
+          "name": "folder",
+          "type": "text",
+          "label": "Folder on the desktop",
+          "placeholder": "D:\\Photos\\June wedding",
+          "help": "Leave empty to edit what is already in the LightCraft Inbox."
+        },
+        {
+          "name": "quick",
+          "type": "switch",
+          "label": "Quick: your style only, no AI review rounds"
+        }
+      ]
+    },
+    {
+      "id": "upload",
+      "label": "Edit photos from this device",
+      "fields": [
+        {
+          "name": "files",
+          "type": "files",
+          "label": "Photos",
+          "accept": "image/*,.cr3,.cr2,.nef,.arw,.dng,.raf",
+          "required": true
+        },
+        {
+          "name": "quick",
+          "type": "switch",
+          "label": "Quick: your style only, no AI review rounds",
+          "default": true
+        }
+      ]
+    }
+  ],
+  "help": [
+    "photos [quick] [desktop folder]  - edit photos in your style (LightCraft)"
+  ]
+}

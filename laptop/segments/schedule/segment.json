@@ -1,0 +1,11 @@
+{
+  "id": "schedule",
+  "name": "Reminders",
+  "order": 60,
+  "about": "Reminders, and things Embron does by itself on a schedule.",
+  "help": [
+    "remind me at 18:30 <text> / in 20 min <text> / tomorrow at 9 <text>",
+    "every day at 07:30 <command>  - e.g. every day at 07:30 home",
+    "schedules / unschedule <id>"
+  ]
+}

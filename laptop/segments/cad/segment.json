@@ -1,0 +1,83 @@
+{
+  "id": "cad",
+  "name": "CAD parts",
+  "order": 10,
+  "about": "Describe any mechanical part and get a STEP file for SolidWorks, with a 3D view, sizes and weight.",
+  "needs": [
+    "desktop"
+  ],
+  "commands": [
+    "cad",
+    "part"
+  ],
+  "route": "make a 3D CAD model / STEP file of any mechanical part: shaft, bushing, block, housing, enclosure, mount, flange, plate, bracket, 3D-printed part, sheet-metal or spun part",
+  "actions": [
+    {
+      "id": "make",
+      "label": "Make part",
+      "fields": [
+        {
+          "name": "text",
+          "type": "long",
+          "label": "Describe the part",
+          "required": true,
+          "rows": 4,
+          "placeholder": "Give every dimension in mm and say what it is measured to. English or Bulgarian.",
+          "examples": [
+            "Stepped shaft: 30 diameter x 40, then 20 diameter x 60, 1 mm chamfer on both ends, 8 mm hole through the centre",
+            "Block 80 x 50 x 30, pocket 60 x 30 x 15 deep in the top, four 6.6 mm through holes 8 from the edges",
+            "L bracket 2 mm, legs 50 and 40, 30 wide, four 6 mm holes in the 50 leg on a 20 x 15 pattern",
+            "Spun cone hopper 1.5 mm, 300 top, 250 deep, 40 outlet, 12 mm flange with 8 holes",
+            "Flange plate 150 diameter, 12 thick, bore 60, 8 holes 11 mm on a 120 pitch circle"
+          ]
+        },
+        {
+          "name": "thickness",
+          "type": "number",
+          "label": "Thickness",
+          "unit": "mm",
+          "placeholder": "if not said above"
+        },
+        {
+          "name": "material",
+          "type": "choice",
+          "label": "Material",
+          "options": [
+            "",
+            "Mild steel",
+            "Stainless steel",
+            "Aluminium",
+            "Copper",
+            "Brass",
+            "Plastic"
+          ]
+        }
+      ]
+    }
+  ],
+  "job_actions": [
+    {
+      "id": "edit",
+      "label": "Change this part",
+      "fields": [
+        {
+          "name": "text",
+          "type": "long",
+          "label": "What should change?",
+          "required": true,
+          "rows": 2,
+          "placeholder": "holes 8 mm instead of 6"
+        }
+      ]
+    },
+    {
+      "id": "again",
+      "label": "Run again"
+    }
+  ],
+  "help": [
+    "cad <part description>  - make a STEP file",
+    "edit <job#> <change>  - remake a part with a change",
+    "again <job#>  - run a CAD request again"
+  ]
+}

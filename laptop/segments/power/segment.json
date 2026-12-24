@@ -1,0 +1,7 @@
+{
+  "id": "power",
+  "name": "Desktop power",
+  "order": 90,
+  "hidden": true,
+  "about": "Wake the AI desktop or put it to sleep."
+}

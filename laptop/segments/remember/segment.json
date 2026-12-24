@@ -1,0 +1,10 @@
+{
+  "id": "remember",
+  "name": "Notes",
+  "order": 50,
+  "about": "Facts Embron keeps in mind when it answers.",
+  "help": [
+    "remember <text>  - save a note Embron will use later",
+    "notes [words]  - list notes / forget <note#>"
+  ]
+}

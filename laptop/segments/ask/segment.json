@@ -1,0 +1,18 @@
+{
+  "id": "ask",
+  "name": "Chat",
+  "order": 5,
+  "about": "Questions, advice, calculations, translations",
+  "needs": [
+    "desktop"
+  ],
+  "hidden": true,
+  "commands": [
+    "ask",
+    "q"
+  ],
+  "route": "answer a question, explain something, give advice, calculate, translate or write a short text",
+  "help": [
+    "ask <question>  - answer with the desktop model (uses your notes)"
+  ]
+}

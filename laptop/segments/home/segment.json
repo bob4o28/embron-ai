@@ -1,0 +1,31 @@
+{
+  "id": "home",
+  "name": "Home lab",
+  "order": 70,
+  "about": "Laptop, desktop, Pi and services, with alerts when something needs you.",
+  "help": [
+    "home  - laptop, desktop, Pi and services at a glance"
+  ],
+  "settings": [
+    {
+      "key": "HOME_WATCH",
+      "label": "Warn me about power cuts, a hot or low battery and a full disk",
+      "type": "switch",
+      "default": "1"
+    },
+    {
+      "key": "BATTERY_HOT_C",
+      "label": "Battery is hot above",
+      "unit": "°C",
+      "type": "number",
+      "default": "45"
+    },
+    {
+      "key": "HOME_CHECKS",
+      "label": "Services to check",
+      "type": "long",
+      "help": "Name|address, separated by semicolons, e.g. My service|http://127.0.0.1:3000/",
+      "default": ""
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+# The speech engine, exact versions with checksums (64-bit Linux, Python 3.10 to 3.14). Apache-2.0.
+sherpa-onnx==2.0.4 \
+    --hash=sha256:d0616a24687c14d0e0edeb8345f16744065b6f5aa5cd5ddbb6c09ccf19e51177 \
+    --hash=sha256:7f7c2a8ba13506d3a0ac149939b5da541857c165d5df0c501db80d997df96a0f \
+    --hash=sha256:7b36dccf08068325026bd5424213c531620a2439b0e3486d8846e21a024d7210 \
+    --hash=sha256:95bdde099e4dceb73d8579ee4a3840d0493522434345b80408f12cd1e2137079 \
+    --hash=sha256:2995513aec4686ff2f47b50550a08455120543bf7093abdf69c0dc2aa13da901
+sherpa-onnx-core==2.0.4 \
+    --hash=sha256:085a997fd0d12f1b0dcc98c72dfeed8127be31d88399fb28122c524cb4585698

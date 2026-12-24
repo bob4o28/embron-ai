@@ -1,0 +1,23 @@
+# my-setup.conf.example - your own addresses and folders, in one file that never goes to GitHub.
+# Optional. Copy this file, call the copy  my-setup.conf  and fill in what you want. Both installers read it.
+# It only fills in settings that are still empty. To change one later, use the app's Settings, /etc/embron.conf
+# on the laptop, or %USERPROFILE%\CadForge\app\cadforge.json on the PC.
+
+# --- where the laptop is (name or address; several are tried in order, separated by commas)
+LAPTOP=
+
+# --- for the laptop (/etc/embron.conf explains each one)
+OWNER_NAME=
+CHAT_MODEL=qwen/qwen3.5-9b
+NTFY_URL=
+NTFY_TOKEN=
+LINKS=
+HOME_CHECKS=
+SEGMENTS_OFF=photos,book
+
+# --- for the PC
+COMFY_DIR=
+LIGHTRAG_DIR=
+LIGHTCRAFT_DIR=
+# folders photo jobs may read, separated by semicolons (empty = your Pictures folder)
+PHOTO_ROOTS=

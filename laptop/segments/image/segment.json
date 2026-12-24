@@ -1,0 +1,72 @@
+{
+  "id": "image",
+  "name": "Pictures",
+  "order": 20,
+  "about": "Make pictures from a description with FLUX.2 on your own GPU.",
+  "needs": [
+    "desktop"
+  ],
+  "worker_task": "image",
+  "commands": [
+    "image",
+    "img",
+    "picture",
+    "draw"
+  ],
+  "route": "make a picture, render, illustration or photo-like image from a description",
+  "actions": [
+    {
+      "id": "make",
+      "label": "Make pictures",
+      "fields": [
+        {
+          "name": "text",
+          "type": "long",
+          "label": "What should it show?",
+          "required": true,
+          "rows": 3,
+          "examples": [
+            "Polished spun copper bowl on a dark workbench, side light",
+            "Small house in the mountains at sunset, warm light in the windows"
+          ]
+        },
+        {
+          "name": "size",
+          "type": "choice",
+          "label": "Shape",
+          "style": "buttons",
+          "default": "square",
+          "options": [
+            "square",
+            "wide",
+            "landscape",
+            "portrait",
+            "tall"
+          ]
+        },
+        {
+          "name": "count",
+          "type": "choice",
+          "label": "How many",
+          "style": "buttons",
+          "default": "1",
+          "options": [
+            "1",
+            "2",
+            "3",
+            "4"
+          ]
+        }
+      ]
+    }
+  ],
+  "job_actions": [
+    {
+      "id": "again",
+      "label": "Run again"
+    }
+  ],
+  "help": [
+    "image [wide|tall] [1-4] <description>  - make pictures"
+  ]
+}

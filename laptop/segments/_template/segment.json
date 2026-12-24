@@ -1,0 +1,45 @@
+{
+  "id": "template",
+  "name": "Template",
+  "order": 80,
+  "about": "One sentence about what this does.",
+  "needs": [],
+  "commands": [
+    "template"
+  ],
+  "route": "what kind of message should come here (the chat model reads this)",
+  "actions": [
+    {
+      "id": "go",
+      "label": "Do it",
+      "fields": [
+        {
+          "name": "text",
+          "type": "long",
+          "label": "What do you need?",
+          "required": true
+        },
+        {
+          "name": "mode",
+          "type": "choice",
+          "label": "Mode",
+          "style": "buttons",
+          "default": "short",
+          "options": [
+            "short",
+            "long"
+          ]
+        }
+      ]
+    }
+  ],
+  "job_actions": [
+    {
+      "id": "again",
+      "label": "Run again"
+    }
+  ],
+  "help": [
+    "template <text>  - what it does"
+  ]
+}

@@ -1,0 +1,23 @@
+[Unit]
+Description=Embron, the home AI platform (web app, job queue, desktop wake/sleep)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+User=embron
+Group=embron
+ExecStart=/usr/bin/python3 /opt/embron/embron.py --conf /etc/embron.conf
+Restart=always
+RestartSec=10
+# hardening: Embron only needs its data folder and the network
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/srv/embron
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target
