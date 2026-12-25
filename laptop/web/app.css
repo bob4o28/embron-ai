@@ -68,6 +68,8 @@ textarea,input:not([type=checkbox],[type=radio],[type=file]),select{width:100%;m
 textarea{resize:vertical;display:block;line-height:1.4}
 ::placeholder{color:var(--soft);opacity:.85}
 .form{display:grid;gap:16px}.field>label:first-child{display:block;font-weight:570;margin-bottom:5px}
+.asked{display:grid;gap:12px}.asked .form{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));align-items:start}.asked .long,.asked .choice,.asked .row{grid-column:1/-1}
+.doubt input,.doubt textarea{border-color:var(--straw)}.check{color:var(--straw);font-size:15px;margin-top:4px}
 .unit{display:flex;align-items:center;gap:10px}.unit input{max-width:170px}.unit span{color:var(--soft)}
 .switch{display:flex;align-items:center;gap:12px;min-height:44px;cursor:pointer}
 .switch input{appearance:none;flex:none;width:48px;height:28px;margin:0;border-radius:14px;background:#24506a;position:relative;cursor:pointer;transition:.15s}

@@ -4,7 +4,7 @@
   edit <job#> <change>     remake a part with a change (changes stack up)
   again <job#>             run the same request again
 """
-import re
+import json, os, re, shutil
 
 
 def changed(job, change):
@@ -31,7 +31,8 @@ def instant(text, ctx, source):
         return f"Can't do that: {e}"
     if not req:
         return None
-    jid = ctx.add_job(req, source)
+    old = re.match(r"\s*(?:again|retry)\s+#?(\d+)\s*$", text, re.I)      # the same request, with the sizes confirmed from a drawing
+    jid = ctx.add_job(req, source, ctx.params(ctx.get_job(int(old.group(1)))) if old else None)
     return f"Got it, CAD parts job #{jid} queued.", jid
 
 
@@ -54,7 +55,7 @@ def prepare(action, params, job, ctx):
     if action == "edit":
         return changed(job, params["text"]), {}
     if action == "again":
-        return job["text"], {}
+        return job["text"], ctx.params(job)
     text = params["text"]
     if params.get("thickness"):
         text += f", {params['thickness']:g} mm thick"
@@ -99,10 +100,24 @@ def notes_for(rep):
     return out
 
 
+def beside(jid, drawing, ctx):
+    """Put the pictures of the drawing next to the views of the part, to compare them."""
+    src, made = ctx.job_dir(drawing), json.loads(ctx.get_job(jid)["files"] or "[]")
+    pics = sorted(f for f in os.listdir(src) if re.fullmatch(r"drawing-\d\.jpg", f))
+    for f in pics:
+        shutil.copy(os.path.join(src, f), ctx.job_dir(jid))
+    ctx.update_job(jid, files=made + pics)
+
+
 def run(job, ctx):
-    rep = ctx.desktop_task(job, {"request": job["text"]}, path="/jobs", tell=False)
+    p = ctx.params(job)                        # "spec" and "drawing": this part comes from the drawing segment
+    rep = ctx.desktop_task(job, {"request": job["text"], **({"spec": p["spec"]} if p.get("spec") else {})}, path="/jobs", tell=False)
     if rep.get("measured"):
         ctx.update_job(job["id"], facts=facts(rep), result="\n".join(f"- {n}" for n in notes_for(rep)))
+        if p.get("drawing"):
+            beside(job["id"], p["drawing"], ctx)
+    elif rep.get("error") and p.get("spec"):
+        ctx.update_job(job["id"], result=f"{rep['error']} Correct them in job {p['drawing']} and build it again.")
     elif rep.get("error"):
         ctx.update_job(job["id"], result="No version of this part worked. Try simpler wording, or split it into two features at a time.")
     ctx.tell_phone(job["id"], extra=f"\n\nChange it: edit {job['id']} <what to change>")

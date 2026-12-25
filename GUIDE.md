@@ -32,6 +32,8 @@ powershell -ExecutionPolicy Bypass -File .\install-cadforge.ps1
 
 It installs into `%USERPROFILE%\CadForge`, makes a secret token, opens port 6710 for your home network and tailnet only, and starts by itself when you sign in. It starts LM Studio's server if it is not running.
 
+It also offers to let the PC do the voice while it is awake. That is faster than the laptop, runs on the processor and takes no graphics memory. It downloads 800 MB once, into `CadForge\voice`.
+
 ## Step 2. On the laptop: get ready
 
 Open a terminal and type these two lines, one at a time:
@@ -58,7 +60,7 @@ sudo systemctl enable --now ssh
 | `password:` | your laptop password, then Enter |
 | `password:` again | the same one (the second connection) |
 | `[sudo] password for ...` | the same one (to install) |
-| `Give Embron a voice ... [Y/n]` (first time only) | Enter for yes. It downloads 620 MB and needs 1.3 GB of free space while it installs |
+| `Give Embron a voice ... [Y/n]` (first time only) | Enter for yes. It downloads 800 MB and needs 1.3 GB of free space while it installs |
 
 4. When it is done it prints the address of your app, for example `https://my-laptop.your-tailnet.ts.net:8443`.
 
@@ -122,12 +124,63 @@ After a copy by hand Embron doesn't have the PC's token yet. On the PC, open `%U
 
 | Screen | What you do there |
 |---|---|
-| **Home** | See if the PC sleeps, is ready or is working. The rings show how busy the laptop and the graphics card are, and the dots are today's reminders. Ask anything, or tap **Briefing**. Wake it or put it to sleep |
-| **Talk** | Speak with it. A part you ask for appears as a hologram you can turn. "Keep listening after an answer" makes it a conversation |
+| **Home** | See if the PC sleeps, is ready or is working. The rings show how busy the laptop and the graphics card are, and the dots are today's reminders. Ask anything, or tap **Briefing**. Wake it, put it to sleep, or turn on **CAD mode** |
+| **Talk** | Speak with it. Opening this screen wakes the PC (you can turn that off in Settings). A part you ask for appears as a hologram you can turn. "Keep listening after an answer" makes it a conversation |
 | **Chat** | Write normally, in English or Bulgarian. The button above the message box picks the model for that chat and turns "think before answering" on or off. Parts and pictures appear in the chat, and "make the holes 8 mm" changes the last part |
 | **Jobs** | Everything that was made, live progress, Cancel, Run again |
-| **Tools** | The segments: CAD parts, Pictures, Photo editing, Books, Notes, Reminders, Home lab. Also links to Open WebUI and your other apps |
+| **Tools** | The segments: CAD parts, Drawing to part, Shop calculator, Pictures, Photo editing, Books, Notes, Reminders, Home lab, Backup and check. Also links to Open WebUI and your other apps |
 | **Settings** | Voice, its speed and the briefing's language. Sleep time, model, "think before answering", services to watch, connection check |
+
+## CAD mode: the whole graphics card for you
+
+Before you open a big assembly or a game, tap **CAD mode** on Home, or say "CAD mode" or "game mode" ("режим CAD", "режим игра"). To end it, tap **Bring Embron back** or say "Embron back" ("върни Емброн").
+
+While it is on:
+
+- The chat model and ComfyUI's models leave the graphics card, and Embron loads none until you end it. If a job or an answer is going on, it is finished first. Cancel the job if you don't want to wait.
+- Parts, pictures and other jobs for the PC wait in line. They start when you bring Embron back.
+- Chat questions are refused with a short message. Notes, reminders, sums, the shop calculator and the briefing go on, and the laptop does the voice.
+- Embron does not put the PC to sleep, so a long calculation can run.
+
+It ends by itself when the PC has slept or restarted, and after 12 hours. Jobs that waited start then, and they can wake the PC. CAD mode only holds back Embron: a model you load in LM Studio yourself, or through Open WebUI, still takes graphics memory. ComfyUI itself keeps a small part of the card while it is open.
+
+## From a drawing or a photo to a part
+
+1. Open **Drawing to part** and tap **Choose picture**. On a phone you can take the photo right there. A PDF works too.
+2. Tap **Read the drawing**. It takes about 20 seconds when the PC is awake.
+3. Compare the sizes with the picture and correct what is wrong. An orange box is a size it is not sure about. Above the form it lists numbers that are written on the drawing but have no place in the form.
+4. Tap **The sizes are right, build it**. The part is made from exactly these numbers, measured, and shown next to your drawing.
+
+| To get a good reading | Why |
+|---|---|
+| Send one part at a time | It mixes up the sizes of two parts |
+| Hold the phone above the paper, with the text upright, and get the whole sheet in the picture | It then cuts out the sheet and pulls it straight |
+| Say what the picture can't: "the sheet is 2 mm", "only the part on the left" | Write it under **Anything it should know** |
+| Pick the **Kind of part** if it guessed wrong, with **Read it again** | Each kind has its own list of sizes |
+
+It knows discs and flanges, turned parts, flat plates, blocks with a pocket or a bore, L, U and Z profiles, and spun parts. Other parts are built from a description, which it writes for you to correct. A slot, a thread or a second row of holes goes under **Anything else on the part**: the model adds that, so check it in the 3D view.
+
+## The shop calculator
+
+Open **Shop calculator** under Tools, or ask in the chat in English or Bulgarian. It runs on the laptop, so the PC can sleep.
+
+| You ask | It answers |
+|---|---|
+| `flat length of 50 x 40, 2 mm steel, radius 2` | 86.16 mm, and where the bend line is |
+| `заготовка за чаша диаметър 100, дълбочина 50, 1,5 мм мед` | the disc to cut for spinning |
+| `weight of a plate 200 x 100 x 2 stainless` | 0.316 kg |
+
+A clear question is answered at once. For a question in freer words the chat model picks out the sizes, and the formulas do the rest. The answer repeats the sizes it used and says what it assumed, so check that line.
+
+**Make it yours, under My tables:**
+
+1. **Test bend.** Bend one strip, measure both legs on the outside and fill in the sizes. From then on every bend in that sheet uses your own number.
+2. **Materials.** Fill in your price per kg. Densities and strengths are textbook values; correct them if you have better ones.
+3. **Hourly rates,** overhead and markup, for the cost page. There are no made-up prices: without yours it asks.
+
+Without a row in your table a bend is worked out with DIN 6935. The CAD parts segment uses a fixed K-factor of 0.44, so its flat length can differ by a few tenths of a millimetre per bend. The calculator shows both. You can switch it to the fixed K-factor under My tables.
+
+A spinning blank is counted with equal volume and no thinning, plus the trim allowance you give it. For a cone it also shows the sheet for shear spinning (sine law). The press force is the usual rule for air bending, not your press maker's chart.
 
 Good to know:
 
@@ -135,7 +188,23 @@ Good to know:
 - Embron puts the PC to sleep only if Embron woke it and nobody has used it for 20 minutes. Change that in Settings.
 - Give every dimension in mm and say what it is measured to: "outside", "inner diameter at the rim".
 - Flat blanks and spinning blanks are estimates. Check them against your own tables.
-- The chat uses a small local model and gets sums wrong. For a flat blank, ask for the part instead (`cad L bracket ...`): that one is calculated.
+- The chat model gets sums wrong. Bends, spinning blanks, weights and press force go to the **Shop calculator** instead, also when you ask in the chat.
+
+## Backups, and a warning when something stops
+
+Both work by themselves after the install. You find them under **Tools**, **Backup and check**.
+
+**Backups.** Every night at 3 Embron copies your notes, chats, reminders, job list, settings and your own segments. It keeps one on the laptop and puts a second one on the PC (`CadForge\backups`) the next time the PC is awake. It keeps two weeks of backups, then one a week for eight weeks. The installer also makes one before each update.
+
+- **Go back to a backup:** tap **Go back** next to it, then **Go back to this**. What you have now is saved first, so you can undo it. Reminders whose time has passed and unfinished jobs don't start again.
+- **A new or empty laptop:** install Embron as in step 3, wake the PC, open **Backup and check** and choose a copy that says "only on the PC". Run `sudo python3 /opt/embron/backup.py restore` instead if you also want your own segments and `/etc/embron.conf` back.
+- **Embron does not start any more:** the same command works without the app. It shows the list, and you add the number: `sudo python3 /opt/embron/backup.py restore 1`.
+
+Not in a backup: finished parts and pictures (the parts are also on the PC), the voice, and passwords and tokens. After a new install `install-on-laptop.cmd` brings the PC's token by itself. Put `NTFY_TOKEN` in `/etc/embron.conf` again by hand, or keep it in your `my-setup.conf`.
+
+**The self-check** looks every ten minutes at Embron's own parts, the queue, the backups, the worker and LM Studio on the PC, and the free space on the disks. When something is wrong twice in a row you get one message on the phone, and one more when it works again. It sends nothing between 22:00 and 8:00. The PC can only be checked while it is awake. If Embron itself hangs, the laptop starts it again after five minutes.
+
+If you use a monitor for your services, let it watch `http://127.0.0.1:8095/api/health` on the laptop. It is the one thing Embron can't tell you itself: that it is not running. For your other services leave "Also when one of the services to check stops" off, or you get every message twice.
 
 ## If something goes wrong
 
@@ -148,10 +217,14 @@ Good to know:
 | "The desktop is not answering", but the PC is on | On the PC, in PowerShell: `Start-ScheduledTask "CadForge worker"` |
 | The PC does not wake | Embron needs the PC on a cable, and Wake-on-LAN on in Windows and the BIOS. |
 | "LM Studio on the PC is not answering" in the chat | Open LM Studio on the PC, go to **Developer** and start the server, then tap **Try again** |
+| "The desktop doesn't know this kind of work yet" | The PC has an older version. Run `install-cadforge.ps1` from the newest kit there |
 | The microphone does nothing | Open the `https://` address, not `http://`. In Chrome tap the icon left of the address, **Permissions**, and allow the microphone |
 | "The voice is not installed on the laptop yet" | On the laptop: `sudo bash /opt/embron/voice-setup.sh` |
-| The voice starts slowly | The first sentence after a quiet time takes a few seconds, because it loads the voice again |
-| Embron itself does not run | On the laptop: `sudo journalctl -u embron -n 30` shows why |
+| The voice starts slowly | After a quiet time the voice and the chat model load again. Opening **Talk** starts that, so give it a moment. "Show how long each answer took" in Settings tells you where the time goes |
+| It answers before you are done | Settings, This device, "Pause before it answers": Long |
+| A game has too little graphics memory | The chat model leaves the card within 10 to 15 seconds when another program needs the memory, and 45 seconds after the last question when something fills the screen. To keep it free the whole time, turn on **CAD mode**. To free it once: **Free the graphics card** on Home, or say "free the graphics card" |
+| Embron itself does not run | On the laptop: `sudo journalctl -u embron -n 30` shows why. If it says "file is not a database" or "malformed", go back to a backup: `sudo python3 /opt/embron/backup.py restore` |
+| "The PC has an older version" next to Backup on the PC | Run `install-cadforge.ps1` from the newest kit on the PC |
 
 ---
 
@@ -179,8 +252,8 @@ The folder appears in `/srv/embron/segments/laser`, and updates never touch it. 
 
 | What | Where |
 |---|---|
-| Embron | laptop: `/opt/embron` (app), `/etc/embron.conf` (settings), `/srv/embron` (results, notes, your segments), `/opt/embron-voice` (the voice) |
-| Worker | PC: `%USERPROFILE%\CadForge\app`, its settings and token in `cadforge.json`, its log in `%USERPROFILE%\CadForge\cadforge.log` |
+| Embron | laptop: `/opt/embron` (app), `/etc/embron.conf` (settings), `/srv/embron` (results, notes, your segments, and `backups`), `/opt/embron-voice` (the voice) |
+| Worker | PC: `%USERPROFILE%\CadForge\app`, its settings and token in `cadforge.json`, its log in `%USERPROFILE%\CadForge\cadforge.log`, the second backups in `CadForge\backups`, the voice in `CadForge\voice` |
 | Finished parts | in the app, and on the PC in `Documents\CadForge Inbox` |
 
 ## Safety

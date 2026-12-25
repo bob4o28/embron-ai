@@ -1,14 +1,24 @@
-// voice.js - speaking and listening in the browser. The sound is made and understood on your laptop (voice.py):
+// voice.js - speaking and listening in the browser. The sound is made and understood on your laptop or PC (voice.py):
 // the browser only plays it and records it. The browser's own speech service is never used, because it sends sound away.
 import { api, fire, on, store, busy } from '/lib.js';
 
 /** Choices that belong to this phone or PC, not to Embron. read: answers aloud, tell: finished jobs and reminders aloud,
- *  hands: keep listening after an answer, calm: less movement. */
-export const device = { read: false, tell: false, hands: false, calm: false };
+ *  hands: keep listening after an answer, pause: how long you are quiet before it answers (ms), times: show how long it took,
+ *  calm: less movement. */
+export const device = { read: false, tell: false, hands: false, pause: 600, times: false, calm: false };
 try { Object.assign(device, JSON.parse(localStorage.getItem('embron-device') || '{}')); } catch { /* private window */ }
 export const setDevice = change => { Object.assign(device, change); try { localStorage.setItem('embron-device', JSON.stringify(device)); } catch { /* not kept */ } };
 export const canSpeak = () => !!store.app.voice?.speak;
 export const canHear = () => !!store.app.voice?.hear;
+
+/** The last question, for "how long it took": when you stopped, when it was understood, when the first sound came, and where. */
+export const times = {};
+/** Talk was opened: the laptop loads the voice, wakes the PC and loads the chat model meanwhile. */
+let asked = 0;
+export function ready() {
+  if (!(canSpeak() || canHear()) || Date.now() - asked < 45000) return;
+  asked = Date.now(); api('voice/ready', {}).catch(() => { asked = 0; });
+}
 
 let ac, an, bins;
 function audio() {
@@ -70,7 +80,8 @@ async function pump() {
       if (!wav) break;
       const buf = await c.decodeAudioData(wav.buffer);
       if (ctl !== me) return;
-      const n = c.createBufferSource(), at = Math.max(c.currentTime + .04, end), line = new TextDecoder().decode(text);
+      if (times.heard && !times.spoke) { times.spoke = performance.now(); times.voice = r.headers.get('X-Voice'); fire('voice-times', times); }
+      const n = c.createBufferSource(), at = Math.max(c.currentTime + .02, end), line = new TextDecoder().decode(text);
       n.buffer = buf; n.connect(an); n.start(at); end = at + buf.duration + .06; nodes.push(n);
       timers.push(setTimeout(() => tell('speaking', line), Math.max(0, (at - c.currentTime) * 1000)));
       n.onended = () => { nodes = nodes.filter(x => x !== n); if (!nodes.length && !ctl) { timers = []; tell('quiet'); } };
@@ -88,6 +99,8 @@ export function sound() {
   return [Math.min(1, s / 23 / 170), bins];
 }
 
+// where the first words may end: at a comma, or before a word where people take a breath as well
+const EARLY = /[^\d\s][,;:](?=\s)|[^\s,;:](?= (?:because|while|whereas|which|but|since|although|unless|until|когато|защото|докато|понеже|въпреки|но) )/gi;
 /** Read a chat answer aloud while the model is still writing it. done() runs when the job has ended. */
 export function follow(job, done) {
   let at = 0, over = false;
@@ -95,8 +108,9 @@ export function follow(job, done) {
     const rest = (text || '').slice(at);
     let cut = last ? rest.length : 0;
     if (!last) for (const m of rest.matchAll(/[^\d\s][.!?…](?=\s)|\n/g)) cut = m.index + m[0].length;
+    if (!last && !cut && !at) for (const m of rest.matchAll(EARLY)) if (m.index > 14) { cut = m.index + m[0].length; break; }     // the first words need not wait for a whole sentence
     if (!last && (rest.slice(0, cut).split('```').length % 2) === 0) return;            // inside a block of code
-    if (cut) { say(rest.slice(0, cut)); at += cut; }
+    if (cut) { const part = rest.slice(0, cut); say(last || /[^\p{L}\d]\s*$/u.test(part) ? part : part + ','); at += cut; }     // a comma: the voice goes on
   };
   const step = j => {
     if (over || j.id !== job.id || busy(j)) return;
@@ -134,43 +148,77 @@ on('reminder', r => { if (device.tell) { chime(true); say(r.text); } });
 // ---------------------------------------------------------------- listening
 let mic = null;
 export const finish = () => mic?.stop();
-/** Listens until you stop talking, and returns the text ('' when nothing was said). */
-export async function listen() {
+const RATE = 16000;
+// after one of these the sentence is not over: wait longer
+const GOES_ON = /(?:^|\s)(?:and|or|but|the|an?|to|of|with|from|my|because|if|um+|uh+|и|или|но|на|за|със?|във?|от|до|по|да|че|ако|като|защото|ъъ+)[\s.,…]*$|,$/i;
+
+/** The sound between two moments as 16 kHz, 16 bit, turned into text on the laptop or the PC. */
+async function understand(parts, rate, from, to) {
+  const x = new Float32Array(Math.max(1, to - from));
+  let at = 0;
+  for (const p of parts) { const a = Math.max(from - at, 0), b = Math.min(to - at, p.length); if (b > a) x.set(p.subarray(a, b), at + a - from); at += p.length; }
+  const off = new OfflineAudioContext(1, Math.ceil(x.length * RATE / rate), RATE), s = off.createBufferSource(), buf = off.createBuffer(1, x.length, rate);
+  buf.copyToChannel(x, 0); s.buffer = buf; s.connect(off.destination); s.start();
+  const y = (await off.startRendering()).getChannelData(0), pcm = Int16Array.from(y, v => Math.max(-1, Math.min(1, v)) * 32767);
+  const r = await fetch('/api/voice/hear', { method: 'POST', headers: { 'X-Embron': '1', 'Content-Type': 'application/octet-stream' }, body: pcm }), out = await r.json();
+  if (!r.ok) throw new Error(out.error);
+  return out.text;
+}
+
+/** Listens until you stop talking, and returns the text ('' when nothing was said). At every short pause it already works
+ *  out what you said so far, so the text is there when the pause turns out to be the end. words(text) gets it as you speak. */
+export async function listen(words) {
   if (!navigator.mediaDevices) throw new Error('Talking only works on the https address of Embron (or on the laptop itself).');
-  hush();
+  hush(); ready();
+  for (const k in times) delete times[k];
   const c = audio(); await c.resume();
   let stream;
-  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }); }
-  catch (e) { throw new Error(e.name === 'NotAllowedError' ? 'The browser may not use the microphone. Allow it for this page: tap the icon left of the address.' : 'No microphone was found.'); }
-  const src = c.createMediaStreamSource(stream), a = c.createAnalyser(), wave = new Float32Array(1024), freq = new Uint8Array(64), rec = new MediaRecorder(stream), parts = [];
-  a.fftSize = 1024; src.connect(a);
+  try { [stream] = await Promise.all([navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }),
+    c.micReady ??= c.audioWorklet.addModule('/mic.js').catch(e => { c.micReady = null; throw e; })]); }
+  catch (e) { throw new Error(e.name === 'NotAllowedError' ? 'The browser may not use the microphone. Allow it for this page: tap the icon left of the address.' : e.name === 'NotFoundError' ? 'No microphone was found.' : `The microphone did not start: ${e.message}`); }
+  const src = c.createMediaStreamSource(stream), a = c.createAnalyser(), wave = new Float32Array(1024), freq = new Uint8Array(64);
+  const rec = new AudioWorkletNode(c, 'mic'), mute = c.createGain(), parts = [], rate = c.sampleRate;
+  let frames = 0;
+  rec.port.onmessage = e => { parts.push(e.data); frames += e.data.length; };
+  mute.gain.value = 0; a.fftSize = 1024; src.connect(a); src.connect(rec).connect(mute).connect(c.destination);
   const loud = () => { a.getFloatTimeDomainData(wave); let s = 0; for (const v of wave) s += v * v; return Math.sqrt(s / wave.length); };
-  rec.ondataavailable = e => e.data.size && parts.push(e.data);
-  const over = new Promise(r => rec.onstop = r), t0 = performance.now();
-  let floor = .01, spoke = 0, last = 0, stopped = false;
-  const stop = () => { if (!stopped) { stopped = true; clearInterval(iv); rec.stop(); } };
-  mic = { stop: () => { last ||= t0; spoke = Math.max(spoke, 3); stop(); },
-    read: () => { a.getByteFrequencyData(freq); return [Math.min(1, loud() * 9), freq]; } };
-  chime(true); rec.start(); tell('listening');
+  const t0 = performance.now(), said = [];                   // said: what is understood for good, in a long message
+  let floor = .01, spoke = 0, last = 0, lastFrame = 0, idle = t0, from = 0, guess = null, stopped, byHand = false;
+  const over = new Promise(r => { stopped = r; });
+  const text = () => [...said, guess?.text].filter(Boolean).join(' ');
+  const think = () => {
+    const g = guess = { at: last, to: Math.min(frames, lastFrame + Math.round(rate * .25)) };
+    g.done = understand(parts, rate, from, g.to).then(t => { g.text = t; if (g === guess && t) words?.(text()); }, e => { g.error = e; });
+  };
+  mic = { stop: () => { byHand = true; stopped(); }, read: () => { a.getByteFrequencyData(freq); return [Math.min(1, loud() * 9), freq]; } };
+  chime(true); tell('listening');
   const iv = setInterval(() => {
     const now = performance.now(), v = loud();
-    if (now - t0 < 350) return;                                                        // our own chime
-    if (v > Math.max(.012, floor * 2.6)) { spoke++; last = now; } else floor = floor * .95 + v * .05;
-    if (spoke >= 3 ? now - last > 1300 : now - t0 > 7000) stop();
-    if (now - t0 > 55000) stop();
-  }, 50);
+    if (now - t0 < 350) { from = frames; return; }                                      // our own chime
+    if (v > Math.max(.012, floor * 2.6)) {
+      if (!spoke) from = Math.max(from, frames - Math.round(rate * .5));
+      if (guess) { if (guess.text && guess.to - from > rate * 8) { said.push(guess.text); from = guess.to; } guess = null; }
+      spoke++; last = now; lastFrame = frames;
+    } else floor = floor * .95 + v * .05;
+    const quiet = now - last;
+    if (now - t0 > 55000) return stopped();
+    if (spoke < 3) { if (now - idle > 7000) stopped(); return; }
+    if (quiet > 220 && !guess) think();
+    if (!guess || quiet < device.pause) return;
+    if (guess.error) return stopped();
+    if (guess.text === '' && !said.length) { spoke = 0; guess = null; idle = now; return; }                      // a noise, not words
+    if (guess.text != null ? !GOES_ON.test(guess.text) || quiet > Math.max(1500, device.pause * 1.6) : quiet > Math.max(1500, device.pause)) stopped();
+  }, 40);
   await over;
-  stream.getTracks().forEach(t => t.stop()); src.disconnect(); mic = null;
-  if (spoke < 3) { tell('quiet'); return ''; }
+  clearInterval(iv); stream.getTracks().forEach(t => t.stop()); src.disconnect(); rec.disconnect(); rec.port.onmessage = null; mic = null;
+  if (spoke < 3 && !(byHand && spoke)) { tell('quiet'); return ''; }
   tell('understanding'); chime(false);
   try {
-    const whole = await c.decodeAudioData(await new Blob(parts, { type: rec.mimeType }).arrayBuffer());
-    const off = new OfflineAudioContext(1, Math.ceil(whole.duration * 16000), 16000), s = off.createBufferSource();
-    s.buffer = whole; s.connect(off.destination); s.start();
-    const x = (await off.startRendering()).getChannelData(0), pcm = Int16Array.from(x, v => Math.max(-1, Math.min(1, v)) * 32767);
-    const r = await fetch('/api/voice/hear', { method: 'POST', headers: { 'X-Embron': '1', 'Content-Type': 'application/octet-stream' }, body: pcm }), out = await r.json();
-    if (!r.ok) throw new Error(out.error);
-    return out.text;
+    if (!guess || guess.at !== last) think();
+    await guess.done;
+    if (guess.error) throw guess.error;
+    times.end = last; times.heard = performance.now();
+    return text();
   } finally { tell('quiet'); }
 }
 export const briefing = async () => { const { text } = await api('briefing'); hush(); say(text); return text; };

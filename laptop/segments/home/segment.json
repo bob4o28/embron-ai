@@ -2,9 +2,9 @@
   "id": "home",
   "name": "Home lab",
   "order": 70,
-  "about": "Laptop, desktop, Pi and services, with alerts when something needs you.",
+  "about": "Laptop, desktop and services, with alerts when something needs you.",
   "help": [
-    "home  - laptop, desktop, Pi and services at a glance"
+    "home  - laptop, desktop and services at a glance"
   ],
   "settings": [
     {

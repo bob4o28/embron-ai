@@ -14,6 +14,7 @@
     "draw"
   ],
   "route": "make a picture, render, illustration or photo-like image from a description",
+  "hints": "\\b(images?|pictures?|photos?|illustrat\\w+|render\\w*|drawings?|draw|paint\\w*|logos?|posters?|wallpapers?|icons?|make|create|design|generate|show me)\\b|(картин|снимк|изображ|рисун|нарисув|илюстрац|рендер|лого|плакат|тапет|направи|създай|генерир|покажи)",
   "actions": [
     {
       "id": "make",

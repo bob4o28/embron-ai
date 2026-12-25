@@ -1,0 +1,12 @@
+{
+  "id": "calc",
+  "name": "Shop calculator",
+  "order": 12,
+  "about": "Bends, spinning blanks, weight and cost, from formulas and your own tables. It works while the PC sleeps.",
+  "route": "work out numbers for the shop without making a part: the flat length of a bend, the blank for a spun part, the weight of a plate, bar or tube, the press force. Not when a part, model or STEP file is wanted",
+  "hints": "\\b(calc\\w*|weighs?|weights?|heavy|mass|flat (length|blank|pattern|size)|blanks?|unfold\\w*|developed|k-?factor|deduction|tonnage|(press|bending) force)\\b|(сметни|изчисли|пресметни|тегло|тежи|тежат|кила|килограм|развивк|разгъвк|разгънат|заготовк|сила на огъване)",
+  "help": [
+    "weight of a plate 200 x 100 x 2 stainless / flat length of 50 x 40, 2 mm steel, radius 2  - worked out at once",
+    "blank for a cup diameter 100, depth 50, 1.5 mm copper  - the disc to cut for spinning"
+  ]
+}

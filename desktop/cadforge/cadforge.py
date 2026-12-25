@@ -8,7 +8,7 @@ CLI:  python cadforge.py "L bracket 50x40x30, 2 mm steel, four 6 mm holes in the
       python cadforge.py --file request.txt --out C:\\CadForge\\jobs\\test
 Uses LM Studio's OpenAI-compatible API (cadforge.json: lmstudio_url, model, vision_model).
 """
-import argparse, base64, datetime, json, os, re, shutil, subprocess, sys, time
+import argparse, base64, ctypes, datetime, json, os, re, shutil, subprocess, sys, time
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -80,8 +80,30 @@ def chat(conf, messages, model=None, max_tokens=None, temperature=None, schema=N
     return re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
 
 
+def nvml_free_mb(known={}):
+    """Free VRAM from the driver itself: takes no time, so it can be asked every few seconds. None when that is not possible."""
+    class Mem(ctypes.Structure):
+        _fields_ = [("total", ctypes.c_ulonglong), ("free", ctypes.c_ulonglong), ("used", ctypes.c_ulonglong)]
+    try:
+        if "lib" not in known:
+            known["lib"] = None
+            lib = ctypes.CDLL(os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "nvml.dll") if os.name == "nt" else "libnvidia-ml.so.1")
+            card = ctypes.c_void_p()
+            if lib.nvmlInit_v2() == 0 and lib.nvmlDeviceGetHandleByIndex_v2(0, ctypes.byref(card)) == 0:
+                known.update(lib=lib, card=card)
+        m = Mem()
+        if known["lib"] and known["lib"].nvmlDeviceGetMemoryInfo(known["card"], ctypes.byref(m)) == 0:
+            return m.free >> 20
+    except (OSError, AttributeError):
+        pass
+    return None
+
+
 def gpu_free_mb():
-    """Free VRAM on the NVIDIA card, or None if nvidia-smi isn't there."""
+    """Free VRAM on the NVIDIA card, or None if there is none."""
+    free = nvml_free_mb()
+    if free is not None:
+        return free
     try:
         out = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
                              capture_output=True, text=True, timeout=10,
@@ -546,10 +568,36 @@ def measured_text(m):
     return s
 
 
+def wait_for_gpu(conf, log):
+    """Before the model loads: wait while another program holds the graphics card."""
+    need = int(conf.get("min_free_vram_mb") or 0)
+    if not need or model_loaded(conf):
+        return
+    deadline = time.time() + 60 * float(conf.get("gpu_wait_min") or 0)
+    told = False
+    while True:
+        free = gpu_free_mb()
+        if free is None or free >= need:
+            if told:
+                log(f"GPU free again ({free} MB)")
+            return
+        if time.time() > deadline:
+            log(f"Still only {free} MB VRAM free after {conf['gpu_wait_min']} min, trying anyway")
+            return
+        if not told:
+            log(f"Waiting for GPU: {free} MB VRAM free, the model needs about {need} MB "
+                     "(close ComfyUI or unload the other model in LM Studio)")
+            told = True
+        time.sleep(30)
+
+
 # ------------------------------------------------------------------ the loop
 class Job:
-    def __init__(self, request, outdir, conf=None, log=None):
+    def __init__(self, request, outdir, conf=None, log=None, spec=None):
+        """spec = sizes confirmed from a drawing (see drawing.py). With them the part is built without the model,
+        unless spec["extra"] names something that only the model can add."""
         self.request = request.strip()
+        self.spec = spec
         self.outdir = outdir
         self.conf = conf or load_conf()
         self.log_cb = log
@@ -603,25 +651,7 @@ class Job:
         return extract_json(text)
 
     def wait_for_gpu(self):
-        need = int(self.conf.get("min_free_vram_mb") or 0)
-        if not need or model_loaded(self.conf):
-            return
-        deadline = time.time() + 60 * float(self.conf.get("gpu_wait_min") or 0)
-        told = False
-        while True:
-            free = gpu_free_mb()
-            if free is None or free >= need:
-                if told:
-                    self.log(f"GPU free again ({free} MB)")
-                return
-            if time.time() > deadline:
-                self.log(f"Still only {free} MB VRAM free after {self.conf['gpu_wait_min']} min, trying anyway")
-                return
-            if not told:
-                self.log(f"Waiting for GPU: {free} MB VRAM free, the model needs about {need} MB "
-                         "(close ComfyUI or unload the other model in LM Studio)")
-                told = True
-            time.sleep(30)
+        wait_for_gpu(self.conf, self.log)
 
     def to_inbox(self, name, files):
         d = self.conf.get("inbox_dir")
@@ -637,49 +667,10 @@ class Job:
             self.log(f"Could not copy to the inbox folder ({e})")
             return None
 
-    def run(self):
+    def make_plan(self, turned, legs):
+        """Step 1: what the finished part is measured against."""
         c = self.conf
-        t0 = time.time()
-        open(os.path.join(self.outdir, "request.txt"), "w", encoding="utf-8").write(self.request)
-        self.log(f"Request: {self.request}")
-        self.wait_for_gpu()
-        self.original_request = self.request
-        if c.get("translate") and re.search(r"[\u0400-\u04FF]", self.request):
-            try:
-                en = chat(c, [{"role": "system", "content": TRANSLATE_PROMPT}, {"role": "user", "content": self.request}],
-                          max_tokens=600, temperature=0.0)
-                if en and len(re.findall(r"\d+(?:\.\d+)?", en)) >= len(re.findall(r"\d+(?:\.\d+)?", self.request)):
-                    self.request = en.strip()
-                    self.log(f"In English: {self.request}")
-                else:
-                    self.log("Translation lost some numbers, using the original text")
-            except Exception as e:
-                self.log(f"Translation failed ({e}), using the original text")
-        if "\nChange:" in self.request:
-            try:
-                merged = chat(c, [{"role": "system", "content": MERGE_PROMPT}, {"role": "user", "content": self.request}],
-                              max_tokens=600, temperature=0.0).strip()
-                if merged and "Change:" not in merged:
-                    self.request = merged
-                    self.log(f"With the changes: {self.request}")
-            except Exception as e:
-                self.log(f"Could not merge the changes ({e}), using the text as it is")
-        # "Z bracket 3 mm, 25/60/25": the short form drawings use, spelled out so it can't be misread
-        zed = re.search(r"\bZ[- ]?(?:bracket|profile|section|bar)\b", self.request, re.I)
-        legs = re.search(r"(?<![\d./])(\d+(?:\.\d+)?)\s*[/x×]\s*(\d+(?:\.\d+)?)\s*[/x×]\s*(\d+(?:\.\d+)?)(?![\d./])", self.request) if zed else None
-        if legs:
-            a, b, top = legs.groups()
-            self.request = (self.request[:legs.start()] + f"{a} mm bottom flange, {b} mm web, {top} mm top flange (outside sizes)"
-                            + self.request[legs.end():])
-            self.request = re.sub(r"(?i)\b(?:an?|one) (\d+(?:\.\d+)?) mm hole in each flange", r"one \1 mm hole in the middle of each flange", self.request)
-            self.log(f"Read as: {self.request}")
-        self.stated = self.request            # what is added below is ours, not a size he gave
-        turned = turned_sections(self.request)
-        if turned:
-            total = sum(b for _, b in turned)
-            self.request += f" (Overall length {total:g} mm: each section starts where the one before it ends.)"
-            self.log(f"Read as: {self.request}")
-        # 1. plan
+        total = sum(b for _, b in turned)
         self.plan = None
         for attempt in range(3):
             try:
@@ -740,6 +731,62 @@ class Job:
         if turned and not self.is_sheet():
             self.plan["bbox"] = [max(a for a, _ in turned)] * 2 + [total]
         self.plan["assumptions"] = [str(a) for a in self.plan.get("assumptions") or [] if len(str(a)) <= 220]   # longer ones are the model thinking aloud
+
+    def run(self):
+        c = self.conf
+        t0 = time.time()
+        open(os.path.join(self.outdir, "request.txt"), "w", encoding="utf-8").write(self.request)
+        self.log(f"Request: {self.request}")
+        start = None
+        if self.spec:
+            import drawing
+            try:
+                start, self.plan = drawing.build(self.spec)
+            except ValueError as e:
+                self.original_request, self.plan = self.request, {"name": "part", "summary": self.request[:80]}
+                self.log(f"These sizes do not work: {e}")
+                return self.publish("failed", None, t0, why=f"These sizes do not work: {e}.")
+            if not str(self.spec.get("extra") or "").strip():
+                return self.exact(start, t0)
+        self.wait_for_gpu()
+        self.original_request = self.request
+        if c.get("translate") and re.search(r"[\u0400-\u04FF]", self.request):
+            try:
+                en = chat(c, [{"role": "system", "content": TRANSLATE_PROMPT}, {"role": "user", "content": self.request}],
+                          max_tokens=600, temperature=0.0)
+                if en and len(re.findall(r"\d+(?:\.\d+)?", en)) >= len(re.findall(r"\d+(?:\.\d+)?", self.request)):
+                    self.request = en.strip()
+                    self.log(f"In English: {self.request}")
+                else:
+                    self.log("Translation lost some numbers, using the original text")
+            except Exception as e:
+                self.log(f"Translation failed ({e}), using the original text")
+        if "\nChange:" in self.request:
+            try:
+                merged = chat(c, [{"role": "system", "content": MERGE_PROMPT}, {"role": "user", "content": self.request}],
+                              max_tokens=600, temperature=0.0).strip()
+                if merged and "Change:" not in merged:
+                    self.request = merged
+                    self.log(f"With the changes: {self.request}")
+            except Exception as e:
+                self.log(f"Could not merge the changes ({e}), using the text as it is")
+        # "Z bracket 3 mm, 25/60/25": the short form drawings use, spelled out so it can't be misread
+        zed = re.search(r"\bZ[- ]?(?:bracket|profile|section|bar)\b", self.request, re.I)
+        legs = re.search(r"(?<![\d./])(\d+(?:\.\d+)?)\s*[/x×]\s*(\d+(?:\.\d+)?)\s*[/x×]\s*(\d+(?:\.\d+)?)(?![\d./])", self.request) if zed else None
+        if legs:
+            a, b, top = legs.groups()
+            self.request = (self.request[:legs.start()] + f"{a} mm bottom flange, {b} mm web, {top} mm top flange (outside sizes)"
+                            + self.request[legs.end():])
+            self.request = re.sub(r"(?i)\b(?:an?|one) (\d+(?:\.\d+)?) mm hole in each flange", r"one \1 mm hole in the middle of each flange", self.request)
+            self.log(f"Read as: {self.request}")
+        self.stated = self.request            # what is added below is ours, not a size he gave
+        turned = turned_sections(self.request)
+        if turned:
+            total = sum(b for _, b in turned)
+            self.request += f" (Overall length {total:g} mm: each section starts where the one before it ends.)"
+            self.log(f"Read as: {self.request}")
+        if not start:
+            self.make_plan(turned, legs)
         self.log("Targets: " + json.dumps({k: self.plan.get(k) for k in ("bbox", "thickness", "holes")}))
 
         best = None           # (score, attempt_dir, code, m, problems)
@@ -753,11 +800,12 @@ class Job:
             try:
                 fresh = code is None or self.fails >= 2
                 if fresh:
-                    note = ""
+                    note = ("" if not start else "\n\nThis script already builds the part with the confirmed sizes. Keep it as it is and only add "
+                            f"what is missing: {self.spec['extra']}\n```python\n{start}```")
                     if code is not None:
                         self.log(f"Attempt {it}: starting over with a fresh script")
                         self.fails = 0
-                        note = ("\n\nEarlier attempts failed with: " + " | ".join(self.history[-3:])[:900] +
+                        note += ("\n\nEarlier attempts failed with: " + " | ".join(self.history[-3:])[:900] +
                                 "\nAvoid those mistakes. Use simpler steps, or an smlib helper if one fits this kind of part.")
                         c = dict(c, temperature=min(0.7, c["temperature"] + 0.2))
                     reply = chat(c, [{"role": "system", "content": self.code_prompt()},
@@ -833,7 +881,7 @@ class Job:
                 feedback = problems
                 continue
             self.log(f"Attempt {it}: dimension checks pass ({measured_text(m)})")
-            unused = [] if self.is_sheet() else unused_numbers(self.stated, code)
+            unused = [] if self.is_sheet() or self.spec else unused_numbers(self.stated, code)
             if unused and not asked_unused:
                 asked_unused = True               # asked once; after that it becomes a note for the person
                 self.log(f"Attempt {it}: the script never uses {', '.join(unused)} from the request")
@@ -868,16 +916,34 @@ class Job:
             if best is not None and best[0] < 1:
                 status = "done"   # checks passed; only the vision reviewer still had remarks
 
-        # 6. publish the best attempt
+        return self.publish(status, best, t0)
+
+    def exact(self, code, t0):
+        """Confirmed sizes: one script, made by drawing.py, run and measured like any other."""
+        self.original_request = self.stated = self.request
+        self.log("Building from the confirmed sizes")
+        adir = os.path.join(self.outdir, "attempts", "01")
+        m = self.run_code(code, adir)
+        if not m.get("ok"):
+            self.log(f"These sizes do not make a solid: {m.get('error')}")
+            return self.publish("failed", None, t0, why=f"These sizes do not make a solid: {str(m.get('error'))[:300]}")
+        problems = check(self.plan, m)
+        self.log("Measured: " + measured_text(m) + (". Not as confirmed: " + " | ".join(problems) if problems else ". Everything matches the confirmed sizes"))
+        return self.publish("partial" if problems else "done", (len(problems), adir, code, m, problems), t0)
+
+    def publish(self, status, best, t0, why=None):
+        """Step 6: put the best attempt and its report in the job folder."""
+        c = self.conf
         report = {"request": self.request, "plan": self.plan,
                   "original_request": self.original_request if self.original_request != self.request else None, "status": status,
                   "seconds": round(time.time() - t0), "model": c["model"]}
         if best is None:
-            report["error"] = "no attempt produced a solid"
-            self.log("No attempt produced a solid.")
+            report["error"] = why or "no attempt produced a solid"
+            if not why:
+                self.log("No attempt produced a solid.")
         else:
             score, adir, code, m, problems = best
-            left = [] if self.is_sheet() else unused_numbers(self.stated, code)
+            left = [] if self.is_sheet() or self.spec else unused_numbers(self.stated, code)
             unused_notes = [f"these sizes are not used in the script: {', '.join(left)}"] if left else []
             name = self.plan["name"]
             for src, dst in (("part.step", f"{name}.step"), ("part.stl", f"{name}.stl"), ("views.png", "views.png")):

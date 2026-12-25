@@ -3,5 +3,5 @@
   "name": "Desktop power",
   "order": 90,
   "hidden": true,
-  "about": "Wake the AI desktop or put it to sleep."
+  "about": "Wake the AI desktop, put it to sleep, free its graphics card, or keep Embron off it (CAD mode)."
 }

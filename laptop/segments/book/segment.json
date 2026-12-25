@@ -14,6 +14,7 @@
     "doc"
   ],
   "route": "answer a question from the books / documents loaded in LightRAG",
+  "hints": "\\b(books?|documents?|docs?|pages?|chapters?|manuals?|handbooks?|lightrag|according to|sources?|catalog\\w*|pdfs?)\\b|(книг|документ|страниц|глава|ръководств|наръчни|каталог|справочник|според|източник)",
   "actions": [
     {
       "id": "ask",

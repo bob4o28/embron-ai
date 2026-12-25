@@ -16,6 +16,7 @@ function deskState() {
   if ([...working.values()].some(k => ['ask', 'auto'].includes(k))) return ['thinking', 'Thinking', d?.host ? 'The model on the PC is working on an answer.' : ''];
   if (working.size) return ['working', `Working on ${working.size > 1 ? working.size + ' jobs' : 'a job'}`, ''];
   if (!d) return ['asleep', 'The PC is asleep', s.can_wake ? 'It wakes when a job needs it. If the PC is on, start "CadForge worker" in its Task Scheduler.' : 'Add its MAC address (DESKTOP_MAC) to /etc/embron.conf so Embron can wake it.'];
+  if (d.hold) return ['idle', 'CAD mode is on', d.busy ? 'The PC finishes one job first. Then the whole graphics card is yours.' : `The graphics card is yours. ${s.pending ? `${s.pending} waiting until you bring Embron back.` : 'New jobs wait until you bring Embron back.'}`];
   if (d.busy) return ['working', 'The PC is working', 'On something that was started outside Embron.'];
   if (!d.lmstudio) return ['idle', 'The PC is awake', 'LM Studio is not answering. Start its server on the PC.'];
   return ['idle', hello(), d.idle_s > 600 ? `The PC is ready. Nobody has used it for ${Math.round(d.idle_s / 60)} minutes.` : 'The PC is ready.'];
@@ -98,12 +99,15 @@ const screens = {
     let said = '';
     const draw = () => {
       const [, title, sub] = deskState(), s = store.status, v = voice.voiceState();
-      const power = x => act(async () => { await api('power', { do: x }); toast(x === 'wake' ? 'Waking the PC.' : 'The PC is going to sleep.'); });
+      const power = x => act(async () => { await api('power', { do: x }); toast({ wake: 'Waking the PC.', sleep: 'The PC is going to sleep.', free: 'Freeing the graphics card.', 'mode-on': 'CAD mode: Embron leaves the graphics card.', 'mode-off': 'Embron is back.' }[x]); });
       fill(text, h('h1', {}, title), h('p', { class: 'soft' }, v === 'speaking' ? said : sub), h('div', { class: 'row' },
         voice.canSpeak() && (v === 'speaking' ? h('button', { class: 'btn main', onclick: voice.hush }, icon('stop'), 'Stop') : h('button', { class: 'btn main', onclick: act(voice.briefing) }, icon('loud'), 'Briefing')),
         voice.canHear() && h('a', { class: 'btn', href: '#/talk/now' }, icon('mic'), 'Talk'),
         s && !s.desktop && !s.waking && s.can_wake && h('button', { class: 'btn', onclick: power('wake') }, 'Wake the PC'),
-        s?.desktop && !s.desktop.busy && !working.size && h('button', { class: 'btn', onclick: power('sleep') }, 'Put it to sleep')));
+        s?.desktop?.hold && h('button', { class: 'btn main', onclick: power('mode-off') }, 'Bring Embron back'),
+        s?.desktop?.hold === false && h('button', { class: 'btn', title: 'The whole graphics card for CAD or a game', onclick: power('mode-on') }, 'CAD mode'),
+        s?.desktop && !s.desktop.busy && !working.size && h('button', { class: 'btn', onclick: power('sleep') }, 'Put it to sleep'),
+        s?.desktop?.model_in && !s.desktop.hold && !s.desktop.busy && !working.size && h('button', { class: 'btn', onclick: power('free') }, 'Free the graphics card')));
     };
     draw(); on('status', draw, text); on('job', draw, text); on('voice', e => { said = e.text || ''; draw(); }, text);
     const tick = () => { clock.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); };
@@ -142,7 +146,9 @@ const screens = {
     let chat = null, off = null, asked = false, turn = 0;
     const heard = h('p', { class: 'heard' }), line = h('p', { class: 'line', 'aria-live': 'polite' }), result = h('div', { class: 'result' });
     const open = h('a', { class: 'btn quiet', hidden: true }, icon('chat'), 'Open as chat');
-    const told = new Set();
+    const told = new Set(), took = h('p', { class: 'soft', 'aria-live': 'off' });
+    const sec = ms => (ms / 1000).toFixed(1) + ' s';
+    voice.ready();
     const hint = () => voice.canHear() ? 'Tap the core and say what you need, in English or Bulgarian.' : 'Type below and hear the answer.';
     const listen = act(async () => {
       const v = voice.voiceState();
@@ -150,9 +156,9 @@ const screens = {
       if (v === 'understanding') return;
       off?.(); const mine = ++turn;
       if (!voice.canHear()) return voice.hush();
-      fill(heard); fill(line, 'Listening'); fill(result);
+      fill(heard); fill(took); fill(line, 'Listening'); fill(result);
       let said;
-      try { said = await voice.listen(); } catch (e) { fill(line, hint()); throw e; }
+      try { said = await voice.listen(t => fill(heard, t)); } catch (e) { fill(line, hint()); throw e; }
       if (mine !== turn || !line.isConnected) return;
       if (!said) return fill(line, asked ? 'I am here when you need me.' : 'I heard nothing. ' + hint());
       await ask(said);
@@ -160,7 +166,7 @@ const screens = {
     const ask = async text => {
       const mine = ++turn; asked = true; off?.(); voice.hush();
       fill(heard, text); fill(line, ''); fill(result);
-      const out = await api('chat', { chat, text }), m = out.messages.at(-1);
+      const out = await api('chat', { chat, text, voice: voice.canSpeak() }), m = out.messages.at(-1);
       chat = out.id; open.href = '#/chat/' + chat; open.hidden = false;
       if (m.job && !['ask', 'auto'].includes(m.job.kind)) show(m.job);
       if (!m.job) { fill(line, m.text); return voice.say(m.text); }
@@ -172,13 +178,14 @@ const screens = {
     const show = j => {
       if (busy(j) && !told.has(j.id)) { told.add(j.id); voice.say(/[\u0400-\u04ff]/.test(j.text) ? (store.status?.desktop ? 'Започвам.' : 'Започвам. Първо ще събудя компютъра.') : store.status?.desktop ? 'I am on it.' : 'I am on it. The PC has to wake up first.'); }
       if (result.dataset.id !== String(j.id) || !result.children.length) { result.dataset.id = j.id; fill(result, jobView(j, { inChat: true })); } };
+    on('voice-times', t => voice.device.times && t.end && fill(took, `Understood after ${sec(t.heard - t.end)}, first words after ${sec(t.spoke - t.end)}, voice on the ${t.voice === 'pc' ? 'PC' : 'laptop'}`), took);
     on('voice', e => {
       if (e.state === 'speaking') fill(line, e.text);
       if (e.state === 'quiet' && asked && voice.device.hands && voice.canHear() && !document.hidden && !working.size) { const mine = turn; setTimeout(() => mine === turn && line.isConnected && voice.voiceState() === 'quiet' && location.hash.startsWith('#/talk') && listen(), 450); }
     }, line);
     const stop = h('button', { class: 'btn', onclick: () => { turn++; asked = false; off?.(); voice.hush(); voice.finish(); } }, icon('stop'), 'Stop');
     const see = () => { stop.hidden = voice.voiceState() !== 'speaking'; }; see(); on('voice', see, stop);
-    fill(view, h('div', { class: 'stage' }, coreView(listen, 'Talk'), heard, line, h('div', { class: 'row' }, stop, open,
+    fill(view, h('div', { class: 'stage' }, coreView(listen, 'Talk'), heard, line, took, h('div', { class: 'row' }, stop, open,
         voice.canHear() && h('label', { class: 'field switch' }, h('input', { type: 'checkbox', role: 'switch', checked: voice.device.hands, onchange: e => voice.setDevice({ hands: e.target.checked }) }), h('span', {}, 'Keep listening after an answer')))),
       result, composer(ask, 'Or type it here'));
     fill(line, hint());
@@ -272,6 +279,9 @@ const screens = {
     fill(view, h('h1', {}, 'Settings'), h('section', {}, h('h2', {}, 'Connections'), test), problems(),
       h('section', {}, h('h2', {}, 'This device'), h('div', { class: 'form' },
         voice.canSpeak() && [own('read', 'Read chat answers aloud'), own('tell', 'Say it when a job is done or a reminder is due', 'Works while Embron is open here.')],
+        voice.canHear() && h('label', { class: 'field' }, h('span', {}, 'Pause before it answers', h('span', { class: 'help' }, 'If it cuts you off, make this longer.')),
+          h('select', { onchange: e => { voice.setDevice({ pause: +e.target.value }); toast('Saved on this device'); } }, [[450, 'Short'], [600, 'Normal'], [1100, 'Long']].map(([v, l]) => h('option', { value: v, selected: voice.device.pause === v }, l)))),
+        voice.canSpeak() && voice.canHear() && own('times', 'Show how long each answer took', 'Under the core in Talk.'),
         own('calm', 'Less movement', 'Saves battery. The core and the parts stand still.'),
         voice.canSpeak() && h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => { voice.hush(); voice.say('This is how I sound. А така звуча на български.'); } }, icon('loud'), 'Try the voice')))),
       groups.map(g => h('section', {}, h('h2', {}, g.name), form({ label: 'Save', fields: g.fields.map(f => ({ ...f, name: f.key, default: f.type === 'switch' ? f.value === '1' : f.value })) },

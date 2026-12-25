@@ -1,6 +1,7 @@
 """tasks - the desktop jobs Embron can run besides CAD. Each one keeps the GPU to itself:
 it frees what the other apps hold first (LM Studio models or ComfyUI's models).
 
+  drawing read a drawing or a photo of one: the sizes to confirm (drawing.py)
   image   text to image with ComfyUI (FLUX.2 Klein 4B, the same model Open WebUI uses)
   photos  edit photos with your LightCraft AI editor
   book    ask a question about the books in LightRAG
@@ -10,7 +11,7 @@ To add one, put a file in runners/ (see runners/_example.py); this file need not
 Every task: run(params, outdir, log, conf) -> report dict with "status", "summary", "files".
 Settings (cadforge.json, all optional) are in DEFAULTS below.
 """
-import importlib.util, json, os, random, re, shutil, subprocess, time, urllib.error, urllib.parse, urllib.request
+import importlib.util, json, os, random, re, shutil, socket, subprocess, time, urllib.error, urllib.parse, urllib.request
 
 DEFAULTS = {
     "comfy_url": "http://127.0.0.1:8188",
@@ -48,6 +49,11 @@ def http(url, data=None, timeout=10):
 
 
 def up(url):
+    at = urllib.parse.urlsplit(url)
+    try:                                              # Windows needs 2 s to say that nothing is there: don't wait for that
+        socket.create_connection((at.hostname, at.port or 80), timeout=0.4).close()
+    except OSError:
+        return False
     try:
         urllib.request.urlopen(url, timeout=3).close()
         return True
@@ -161,7 +167,7 @@ def run_image(p, outdir, log, conf):
 def thumb(src, dst, edge=1280):
     try:
         from PIL import Image
-        im = Image.open(src)
+        im = Image.open(src, formats=["JPEG", "PNG", "WEBP", "BMP", "TIFF"])
         im.thumbnail((edge, edge))
         im.convert("RGB").save(dst, quality=85)
         return True
@@ -284,7 +290,12 @@ BOOK_PROMPT = ("Answer the question using ONLY the book passages given. Quote nu
                "it is read on a phone.")
 
 
-RUNNERS = {"image": run_image, "photos": run_photos, "book": run_book}
+def run_drawing(p, outdir, log, conf):
+    import drawing
+    return drawing.run(p, outdir, log, conf)
+
+
+RUNNERS = {"drawing": run_drawing, "image": run_image, "photos": run_photos, "book": run_book}
 
 
 def load_runners():

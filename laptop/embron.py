@@ -11,7 +11,7 @@ The core gives every segment the same things, so a new one only brings what is s
   the app    a screen, forms made from segment.json, a place in the menu and in the chat
   memory     the notes, chats, settings and a key-value store
   phone      ntfy messages both ways (topic "embron")
-  voice      reading aloud and listening, on this laptop (voice.py; optional, voice-setup.sh installs the models)
+  voice      reading aloud and listening, on this laptop or on the PC while it is awake (voice.py; optional)
 
 Python 3 standard library only. Answers only Tailscale and localhost (ALLOW_LAN=1 adds the LAN).
 
@@ -21,7 +21,7 @@ Python 3 standard library only. Answers only Tailscale and localhost (ALLOW_LAN=
 
 How to write a segment: segments/README.md
 """
-import argparse, base64, importlib.util, ipaddress, json, os, queue, re, secrets, shutil, socket, sqlite3, subprocess
+import argparse, base64, http.client, importlib.util, ipaddress, json, os, queue, re, secrets, shutil, socket, sqlite3, subprocess
 import struct, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -34,11 +34,17 @@ C = {}
 SEGMENTS = {}                     # id -> Segment, in menu order
 SEGMENT_ERRORS = {}               # folder -> why it did not load (shown in the app)
 LISTENERS = set()                 # one queue per open app (live updates)
-VERSION = "4.0"
+VERSION = "4.4"
 DB_LOCK = threading.Lock()
+DB_OPEN = {}                                          # path: connection
 WAKE = {"desktop": threading.Event(), "laptop": threading.Event()}   # poke a lane when a job is added
 STATE = {"woke_desktop_at": 0.0, "last_job_end": time.time(), "desktop": None, "desktop_seen": 0.0, "sent_ids": set(),
-         "cancel": set(), "partial": {}}
+         "cancel": set(), "partial": {}, "pc_voice_off": 0.0, "ready": None, "crashes": {}, "phone_error": None}
+
+# CAD mode: the person has the PC's whole graphics card for CAD or a game, until they bring Embron back
+WAITS = "CAD mode is on. This starts when you bring Embron back."
+KEPT = {"en": "CAD mode is on, so the chat model stays off the graphics card. Say \"Embron back\" to turn it off, then ask again.",
+        "bg": "CAD режимът е включен и чат моделът не използва видеокартата. Кажи \"върни Емброн\", за да го изключиш, и попитай пак."}
 
 SYSTEM_ROUTE = ("You route a message to one segment of a home assistant. Segments:\n{segments}\n"
                 "Pick the one that should handle the LAST message. If none fits well, pick ask.\n"
@@ -55,6 +61,10 @@ CORE_SETTINGS = [
      "help": "Only if Embron woke it. 0 turns it off."},
     {"key": "CHAT_MODEL", "label": "Model for new chats", "type": "model", "help": "You can pick another one inside each chat."},
     {"key": "CHAT_THINK", "label": "Think before answering in new chats", "type": "switch", "help": "Better with numbers, but slower."},
+    {"key": "GPU_IDLE_MIN", "label": "Free the graphics card after", "unit": "idle minutes", "type": "number",
+     "help": "The chat model then leaves it. It needs about 10 seconds to come back. A game or another program that needs the memory gets it at once."},
+    {"key": "TALK_WAKES", "label": "Opening Talk wakes the PC", "type": "switch", "help": "The PC and the chat model get ready while you start to speak."},
+    {"key": "VOICE_PC", "label": "Use the PC for the voice while it is awake", "type": "switch", "help": "Faster. The laptop takes over when the PC sleeps."},
     {"key": "BRIEF_LANG", "label": "Language of the briefing", "type": "choice", "style": "buttons", "options": ["English", "Български"]},
     {"key": "VOICE", "label": "Voice", "type": "choice", "options": list(VOICES), "help": "Each voice speaks English and Bulgarian."},
     {"key": "VOICE_SPEED", "label": "How fast it speaks", "type": "choice", "style": "buttons", "options": list(SPEEDS)},
@@ -72,7 +82,8 @@ def load_conf(path):
             "NTFY_URL": "", "NTFY_TOKEN": "", "NTFY_TOPIC": "embron",
             "NTFY_ATTACH": "1", "KEEP_DAYS": "0", "PUBLIC_URL": "", "AUTO_SLEEP_MIN": "20",
             "BOOT_WAIT_S": "240", "SEGMENTS_OFF": "", "LINKS": "", "CHAT_THINK": "1", "OWNER_NAME": "",
-            "VOICE": next(iter(VOICES)), "VOICE_SPEED": "Normal", "BRIEF_LANG": "English"}
+            "VOICE": next(iter(VOICES)), "VOICE_SPEED": "Normal", "BRIEF_LANG": "English",
+            "GPU_IDLE_MIN": "3", "TALK_WAKES": "1", "VOICE_PC": "1"}
     try:
         for line in open(path, encoding="utf-8-sig"):
             m = re.match(r'\s*([A-Z_][A-Z0-9_]*)=(?:"([^"]*)"|\'([^\']*)\'|([^\s#]*))', line)
@@ -89,14 +100,20 @@ def load_conf(path):
 
 
 def db():
-    con = sqlite3.connect(os.path.join(C["DATA_DIR"], "embron.db"), timeout=10)
-    con.row_factory = sqlite3.Row
-    return con
+    """The one open database; use it only inside DB_LOCK. It stays open: closing it makes the disk write everything at once."""
+    path = os.path.join(C["DATA_DIR"], "embron.db")
+    if path not in DB_OPEN:
+        con = sqlite3.connect(path, timeout=10, check_same_thread=False)
+        con.row_factory = sqlite3.Row
+        con.execute("PRAGMA synchronous=NORMAL")      # safe with WAL (below), and a step of a job need not wait for the disk
+        DB_OPEN[path] = con
+    return DB_OPEN[path]
 
 
 def db_init():
     os.makedirs(os.path.join(C["DATA_DIR"], "jobs"), exist_ok=True)
     with DB_LOCK, db() as con:
+        con.execute("PRAGMA journal_mode=WAL")
         con.execute("""CREATE TABLE IF NOT EXISTS jobs (id INTEGER PRIMARY KEY AUTOINCREMENT,
             kind TEXT, text TEXT, status TEXT, source TEXT, created REAL, updated REAL,
             remote_id TEXT, result TEXT, files TEXT)""")
@@ -129,6 +146,16 @@ def sql(query, args=(), one=False):
             return cur.lastrowid
         rows = [dict(r) for r in cur.fetchall()]
     return (rows[0] if rows else None) if one else rows
+
+
+def replace_db(path):
+    """Put the contents of another database in place of the one in use, all of it or nothing. Restart afterwards."""
+    src = sqlite3.connect(path)
+    try:
+        with DB_LOCK:
+            src.backup(db())
+    finally:
+        src.close()
 
 
 def kv_get(k, default=None):
@@ -275,17 +302,20 @@ def llm(messages, max_tokens=1200, schema=None, temperature=0.4, model=None, on_
     return json.loads(text) if schema else text
 
 
-def llm_stream(messages, on_text, max_tokens=1600, temperature=0.4, think=False, model=None, schema=None, on_stage=None):
+def llm_stream(messages, on_text, max_tokens=1600, temperature=0.4, think=False, model=None, schema=None, on_stage=None, gentle=False):
     """Like llm(), but calls on_text(all text so far) while the model writes, and about every 2 s while it is still
-    loading or thinking (so a segment can check for Cancel there). on_stage gets "loading" and then "thinking"."""
+    loading or thinking (so a segment can check for Cancel there). on_stage gets "loading" and then "thinking".
+    gentle: don't load the model when the PC's graphics card is in use for something else (raises RuntimeError then)."""
     body = {"model": model or C["CHAT_MODEL"], "messages": messages, "max_tokens": max_tokens + (4000 if think else 0),
             "temperature": temperature, "reasoning_effort": "medium" if think else "none"}
+    keep = int(min(720, max(1, float(C["GPU_IDLE_MIN"] or 3))) * 60)
     if schema:
         body["response_format"] = {"type": "json_schema", "json_schema": {"name": "reply", "strict": True, "schema": schema}}
     h = {"Content-Type": "application/json"}
     if C["LMSTUDIO_URL"]:                 # another OpenAI-style server, set by hand in /etc/embron.conf
-        url, body = C["LMSTUDIO_URL"].rstrip("/") + "/chat/completions", {**body, "stream": True, "ttl": 900}
+        url, body = C["LMSTUDIO_URL"].rstrip("/") + "/chat/completions", {**body, "stream": True, "ttl": keep}
     else:
+        body.update(keep_s=keep, gentle=gentle)
         url, h["Authorization"] = C["CADFORGE_URL"].rstrip("/") + "/llm/chat", f"Bearer {C['CADFORGE_TOKEN']}"
     text, stage = "", None
     clean = lambda t: re.sub(r"<think>.*?(</think>|$)", "", t, flags=re.S).strip()
@@ -380,7 +410,10 @@ def notify(text, title="Embron", click=None, tags="robot", attach=None):
             mid = json.load(r).get("id")
             if mid:
                 STATE["sent_ids"].add(mid)
+        STATE["phone_error"] = None
+        return True
     except Exception as e:
+        STATE["phone_error"] = str(e)
         print("ntfy send failed:", e, flush=True)
 
 
@@ -408,13 +441,27 @@ def note_find(query="", limit=8):
 
 
 # ------------------------------------------------------------------ desktop power
+def held():
+    """Is CAD mode on? The worker on the PC decides; this is what it said last."""
+    return bool((STATE["desktop"] or {}).get("hold"))
+
+
+def waits(job):
+    """In CAD mode work for the graphics card waits in line. A question doesn't: it is refused at once, because
+    nobody wants the answer hours later."""
+    return job["kind"] not in ("ask", "auto") and lane_of(job["kind"]) == "desktop"
+
+
 def desktop_health():
     try:
         h = cf("/health", timeout=4)
     except Exception:
         h = None
-    changed = bool(h) != bool(STATE["desktop"]) or (h or {}).get("busy") != (STATE["desktop"] or {}).get("busy")
+    changed = any((h or {}).get(k) != (STATE["desktop"] or {}).get(k) for k in ("ok", "busy", "lmstudio", "model_in", "hold"))
+    was = held()
     STATE["desktop"], STATE["desktop_seen"] = h, time.time()
+    if was and not held():
+        WAKE["desktop"].set()                                # what waited in line can start
     if changed:
         emit("status", status())
     return h
@@ -436,6 +483,9 @@ def send_wol():
 
 def ensure_desktop(jid=None):
     """Make sure the desktop worker and LM Studio answer; raises RuntimeError if they don't."""
+    h = STATE["desktop"]
+    if h and h.get("lmstudio") and time.time() - STATE["desktop_seen"] < 25:      # asked a moment ago: don't spend time on it again
+        return True
     h = desktop_health()
     if h and h.get("lmstudio"):
         return True
@@ -515,58 +565,107 @@ def vitals_loop():
 
 
 # ------------------------------------------------------------------ voice
-class VoiceBox:
-    """The program that speaks and listens (voice.py with its own Python). It starts when it is needed and stops after
-    ten quiet minutes, because its models take up to 1 GB of memory. It has no port: only this process can talk to it."""
-
-    def __init__(self):
-        self.lock, self.p, self.used = threading.Lock(), None, 0.0
-
-    def ask(self, head, data=b"", wait=90):
-        with self.lock:
-            if not self.p or self.p.poll() is not None:
-                self.p = subprocess.Popen([os.path.join(voice.HOME, "venv", "bin", "python"), "-I", os.path.join(HERE, "voice.py")],
-                                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, env={"EMBRON_VOICE": voice.HOME, "PATH": "/usr/bin:/bin"})
-            p, late = self.p, threading.Timer(wait, self.p.kill)
-            late.start()
-            try:
-                voice.send(p.stdin, head, data)
-                got = voice.receive(p.stdout)
-            except (OSError, ValueError):
-                got = None
-            finally:
-                late.cancel()
-                self.used = time.time()
-            if not got:
-                p.kill()
-                p.wait()
-                self.p = None
-                raise RuntimeError("the voice program stopped. See: sudo journalctl -u embron -n 30")
-        if not got[0].get("ok"):
-            raise RuntimeError(f"the voice did not work: {got[0].get('error')}")
-        return got
-
-    def say(self, text, lang):
-        return self.ask({"do": "say", "text": text, "lang": lang, "voice": VOICES.get(C["VOICE"], 6), "speed": SPEEDS.get(C["VOICE_SPEED"], 1.0)})[1]
-
-    def hear(self, pcm):
-        return voice.heard(self.ask({"do": "hear"}, pcm)[0].get("text") or "")
-
-    def rest(self):
-        while True:
-            time.sleep(60)
-            with self.lock:
-                if self.p and time.time() - self.used > 600:
-                    self.p.stdin.close()
-                    try:
-                        self.p.wait(5)
-                    except subprocess.TimeoutExpired:
-                        self.p.kill()
-                        self.p.wait()
-                    self.p = None
+LAPTOP_VOICE = voice.VoiceBox()
 
 
-VOICE = VoiceBox()
+def pc_voice(kind):
+    """True while the PC is awake and has the voice installed (kind: speak or hear)."""
+    h = STATE["desktop"] or {}
+    return C["VOICE_PC"] == "1" and not held() and bool((h.get("voice") or {}).get(kind)) and time.time() > STATE["pc_voice_off"]
+
+
+def pc_voice_ask(path, body, ctype="application/json", wait=10):
+    """Ask the worker on the PC. When it does not answer in time the laptop does it, and the PC is left out for a while."""
+    try:
+        data, more = pc_call("POST", path, body, ctype, wait)
+        if more:                                            # a long sentence comes in parts
+            sid, size = more.split()
+            while len(data) < int(size):
+                part = pc_call("GET", f"/voice/sound/{sid}/{len(data)}", None, ctype, 4)[0]
+                if not part:
+                    raise RuntimeError("the sound is not complete")
+                data += part
+        return data
+    except (OSError, http.client.HTTPException, RuntimeError, ValueError) as e:
+        STATE["pc_voice_off"] = time.time() + 60
+        print("voice on the PC:", e, flush=True)
+        return None
+
+
+def pc_call(method, path, body, ctype, wait):
+    """One request to the worker that gives up fast when the PC is gone: (answer, what X-Sound says)."""
+    u = urllib.parse.urlsplit(C["CADFORGE_URL"])
+    con = (http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection)(u.hostname, u.port, timeout=1.5)
+    try:
+        con.connect()
+        con.sock.settimeout(wait)
+        con.request(method, u.path.rstrip("/") + path, body, {"Authorization": f"Bearer {C['CADFORGE_TOKEN']}", "Content-Type": ctype})
+        r = con.getresponse()
+        data = r.read()
+        if r.status != 200:
+            raise RuntimeError(f"the PC answered {r.status}: {data[:200]!r}")
+        return data, r.headers.get("X-Sound")
+    finally:
+        con.close()
+
+
+def voice_has():
+    """What works now. The laptop decides: the PC only makes it faster, because it may be asleep."""
+    return voice.installed()
+
+
+def voice_say(text, lang):
+    """One sentence as WAV, and where it was made."""
+    v, speed = VOICES.get(C["VOICE"], 6), SPEEDS.get(C["VOICE_SPEED"], 1.0)
+    if pc_voice("speak"):
+        got = pc_voice_ask("/voice/say", json.dumps({"text": text, "lang": lang, "voice": v, "speed": speed}).encode(), wait=5 + len(text) / 25)
+        if got:
+            return got, "pc"
+    return LAPTOP_VOICE.say(text, lang, v, speed), "laptop"
+
+
+def voice_hear(pcm):
+    if pc_voice("hear"):
+        got = pc_voice_ask("/voice/hear", pcm, "application/octet-stream")
+        if got:
+            return voice.heard(json.loads(got)["text"]), "pc"
+    return voice.heard(LAPTOP_VOICE.hear(pcm)), "laptop"
+
+
+def get_ready():
+    """Somebody opened Talk: load the voice, wake the PC and load the chat model, so they are there when the first
+    question is. Returns at once. What is ready already takes no time."""
+    if STATE["ready"] and STATE["ready"].is_alive():
+        return
+
+    def quietly(fn, *a):
+        try:
+            fn(*a)
+        except Exception as e:
+            print("getting ready:", e, flush=True)
+
+    def pc():
+        STATE["last_job_end"] = time.time()                 # counts as use: a PC that just woke must not go back to sleep
+        if not desktop_health():
+            if C["TALK_WAKES"] != "1" or not (C["DESKTOP_MAC"] or C["WAKE_CMD"]):
+                return
+            ensure_desktop()
+            STATE["last_job_end"] = time.time()
+        if held():
+            return
+        if pc_voice("speak") or pc_voice("hear"):
+            pc_voice_ask("/voice/ready", b"{}", wait=60)
+        ask = SEGMENTS.get("ask")
+        if ask and ask.has("warm"):
+            ask.mod.warm(ask.ctx)
+
+    def both():
+        if any(voice.installed().values()) and not pc_voice("speak"):
+            threading.Thread(target=quietly, args=(LAPTOP_VOICE.ready,), daemon=True).start()
+        quietly(pc)
+
+    STATE["ready"] = threading.Thread(target=both, daemon=True)
+    STATE["ready"].start()
 
 
 # ------------------------------------------------------------------ the briefing
@@ -584,6 +683,8 @@ def briefing(lang=None):
         out.append("The PC is awake, but LM Studio is not answering." if en else "Компютърът е буден, но LM Studio не отговаря.")
     else:
         out.append("The PC is awake." if en else "Компютърът е буден.")
+    if held():
+        out.append("CAD mode is on." if en else "CAD режимът е включен.")
     for s in SEGMENTS.values():
         if s.has("briefing"):
             try:
@@ -619,6 +720,8 @@ def power_manager():
         h = desktop_health()
         if not h:
             STATE["woke_desktop_at"] = 0.0
+            continue
+        if h.get("hold"):                                    # a long calculation or a game with a controller looks idle
             continue
         idle = h.get("idle_s")
         quiet = time.time() - STATE["last_job_end"] > mins * 60
@@ -735,6 +838,15 @@ def tell_phone(jid, title=None, tags="white_check_mark", extra=""):
            click=job_url(jid), tags=icon, attach=attach)
 
 
+def restart():
+    """Start Embron again in a second, as the same process, with everything read afresh."""
+    def go():
+        time.sleep(1)
+        print("starting again", flush=True)
+        os.execv(sys.executable, [sys.executable, *sys.argv])
+    threading.Thread(target=go, daemon=True).start()
+
+
 # ------------------------------------------------------------------ segments
 class Segment:
     """One folder in segments/: segment.json (what it is), segment.py (what it does), ui.js (its screen)."""
@@ -821,7 +933,9 @@ class Ctx:
     desktop_task = staticmethod(desktop_task)
     job_url = staticmethod(job_url)
     base_url = staticmethod(base_url)
-    state = STATE
+    replace_db = staticmethod(replace_db)
+    restart = staticmethod(restart)
+    state, errors, version = STATE, SEGMENT_ERRORS, VERSION
 
     def __init__(self, seg):
         self.seg = seg
@@ -843,6 +957,12 @@ class Ctx:
     @staticmethod
     def params(job):
         return json.loads(job.get("params") or "{}")
+
+    @staticmethod
+    def ask(jid, action, more=None):
+        """Put a form on a finished job: action = {"id", "label", "title", "fields"} like in segment.json, made for this one job.
+        What the person sends goes to prepare(action["id"], params, job, ctx). more = other things to keep in the job's params."""
+        update_job(jid, params={**json.loads(get_job(jid).get("params") or "{}"), **(more or {}), "ask": action})
 
     @staticmethod
     def someone_watching():
@@ -899,15 +1019,38 @@ def load_segments(start=True):
 
 
 def _guard(seg):
+    return keep(seg.name, lambda: seg.mod.background(seg.ctx))
+
+
+def keep(name, fn, wait=60):
+    """A background part of Embron: when it crashes it is started again, and the self-check (segments/backup) hears about it."""
     def run():
         while True:
             try:
-                seg.mod.background(seg.ctx)
-                return
+                return fn()
             except Exception:
-                print(f"segment {seg.id} background crashed:\n{traceback.format_exc()}", flush=True)
-                time.sleep(60)
+                STATE["crashes"].setdefault(name, []).append(time.time())
+                del STATE["crashes"][name][:-20]
+                print(f"{name} crashed and starts again:\n{traceback.format_exc()}", flush=True)
+                time.sleep(wait)
     return run
+
+
+def alive():
+    """Tell systemd that Embron still answers (WatchdogSec in embron.service). When it hangs, systemd starts it again."""
+    if not os.environ.get("NOTIFY_SOCKET"):
+        return
+    path = os.environ["NOTIFY_SOCKET"]
+    host = C.get("EMBRON_BIND", "0.0.0.0")
+    url = f"http://{'127.0.0.1' if host == '0.0.0.0' else host}:{C['EMBRON_PORT']}/api/health"
+    while True:
+        try:
+            http_json(url, timeout=25)
+            with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+                s.sendto(b"WATCHDOG=1", "\0" + path[1:] if path[0] == "@" else path)
+        except (OSError, ValueError) as e:
+            print("Embron does not answer itself:", e, flush=True)
+        time.sleep(30)
 
 
 # ------------------------------------------------------------------ settings changed in the app
@@ -944,10 +1087,20 @@ def worker(lane):
         WAKE[lane].wait(30)
         WAKE[lane].clear()
         while True:
-            job = next((j for j in sql("SELECT * FROM jobs WHERE status='queued' ORDER BY id") if lane_of(j["kind"]) == lane), None)
+            line = [j for j in sql("SELECT * FROM jobs WHERE status='queued' ORDER BY id") if lane_of(j["kind"]) == lane]
+            if line and lane == "desktop" and held():
+                desktop_health()                             # it may have ended by itself
+            if lane == "desktop" and held():
+                for j in filter(waits, line):
+                    if j["result"] != WAITS:
+                        update_job(j["id"], result=WAITS)
+                line = [j for j in line if not waits(j)]
+            job = line[0] if line else None
             if not job:
                 break
             run_job(job)
+            if lane == "desktop" and LISTENERS:              # the open apps see at once what is on the graphics card now
+                threading.Thread(target=desktop_health, daemon=True).start()
 
 
 def run_job(job):
@@ -958,11 +1111,19 @@ def run_job(job):
             kind, text = route(job)
             job.update(kind=kind, text=text)
             update_job(jid, kind=kind, text=text)
+        if job["kind"] == "ask" and held() and not C["LMSTUDIO_URL"]:
+            why = KEPT[voice.language(job["text"])]
+            update_job(jid, status="failed", result=why, progress=None)
+            if job["source"] in ("phone", "schedule"):
+                notify(why)
+            return
         seg = SEGMENTS.get(job["kind"])
         if not seg or not seg.runs:
             raise RuntimeError(f"there is no segment called '{job['kind']}'")
         if "desktop" in seg.needs:
             ensure_desktop(jid)
+            if held() and waits(job):                        # turned on a moment ago
+                return update_job(jid, status="queued", result=WAITS)
         check_cancel(jid)
         update_job(jid, status="running")
         seg.run(job)
@@ -982,6 +1143,15 @@ def run_job(job):
         STATE["last_job_end"] = time.time()
 
 
+def plain_question(text, prev=None):
+    """True when no other segment can be meant, so the model need not sort the message first (that takes about a second).
+    A segment says in segment.json under "hints" which words can mean it; one without hints is always asked about."""
+    if prev and SEGMENTS.get(prev["kind"]) and SEGMENTS[prev["kind"]].has("follow_up"):
+        return False                                  # it may be a change to the part that was just made
+    others = [s for i, s in SEGMENTS.items() if i != "ask" and s.runs and s.man.get("route")]
+    return all(s.man.get("hints") and not re.search(s.man["hints"], text, re.I) for s in others)
+
+
 def route(job):
     """Pick a segment for free text: keywords first (no desktop needed), then the desktop model.
     In a chat it also sees the last job, so "make the holes 8 mm" changes the part just made."""
@@ -995,6 +1165,8 @@ def route(job):
     if job.get("chat"):
         prev = sql("SELECT j.* FROM jobs j JOIN messages m ON m.job=j.id WHERE m.chat=? AND j.id<? ORDER BY j.id DESC LIMIT 1",
                    (job["chat"], job["id"]), one=True)
+    if held() or plain_question(text, prev):           # in CAD mode there is no model to sort it: run_job says so
+        return "ask", text
     model = chat_prefs(job.get("chat"))[0]            # the chat's own model, so the PC need not swap models to sort a message
     if small_model(model):
         return "ask", text
@@ -1023,7 +1195,7 @@ def help_text():
     lines = ["You can write to me in plain words, or use these:"]
     for seg in SEGMENTS.values():
         lines += seg.man.get("help") or []
-    return "\n".join(lines + ["briefing  - how things are, in a few sentences", "wake / sleep  - the desktop", "status / jobs  - what's going on"])
+    return "\n".join(lines + ["briefing  - how things are, in a few sentences", "wake / sleep  - the desktop\nfree the graphics card  - when a game or another program needs it\ncad mode / embron back  - keep Embron off the graphics card, and let it back", "status / jobs  - what's going on"])
 
 
 def handle(text, source, chat=None, params=None):
@@ -1038,6 +1210,7 @@ def handle(text, source, chat=None, params=None):
     if w in ("status", "skills", "segments") and not rest:
         h = desktop_health()
         dk = "asleep or off" if not h else ("on, LM Studio " + ("up" if h.get("lmstudio") else "DOWN"))
+        dk += ", CAD mode is on" if held() else ""
         return f"Desktop: {dk}\nJobs waiting or running: {pending_count()}\nSegments: {', '.join(s.name for s in SEGMENTS.values())}", None
     if w == "jobs" and not rest:
         rows = get_jobs(8)
@@ -1059,6 +1232,8 @@ def handle(text, source, chat=None, params=None):
         if seg.runs and w in seg.commands and rest.strip():
             jid = add_job(seg.id, rest.strip(), source, params, chat)
             wake = "desktop" in seg.needs and not STATE["desktop"]
+            if held() and waits({"kind": seg.id}):
+                return f"Got it, {seg.name} job #{jid} waits in line. {WAITS}", jid
             return f"Got it, {seg.name} job #{jid} queued." + (" Waking the desktop first." if wake else ""), jid
     jid = add_job("auto", t, source, params, chat)
     return f"Got it, job #{jid} queued.", jid
@@ -1068,6 +1243,9 @@ def run_action(seg, action_id, params, source="web", job=None):
     """A form in the app was sent. The segment's prepare() may turn it into (text, params); else the
     "text" field is the request. Returns {"job": id} or {"reply": text}."""
     pool = (seg.man.get("job_actions") or []) if job else seg.actions()
+    asked = json.loads(job.get("params") or "{}").get("ask") if job else None      # the form that ctx.ask() put on this job
+    if asked:
+        pool = pool + [asked]
     act = next((a for a in pool if a.get("id") == action_id), None)
     if not act:
         raise ValueError(f"{seg.name} has no action called {action_id}")
@@ -1082,6 +1260,8 @@ def run_action(seg, action_id, params, source="web", job=None):
             v = float(v)
         if f.get("required") and v in (None, ""):
             raise ValueError(f"{f.get('label') or f['name']} is missing")
+        if f.get("type") == "choice" and asked and act is asked and v not in (None, "") and v not in f["options"]:
+            raise ValueError(f"{f['label']}: pick one of {', '.join(f['options'])}")
         if v not in (None, ""):
             clean[f["name"]] = v
     text = clean.get("text") or (job or {}).get("text") or act.get("label") or seg.name
@@ -1125,6 +1305,8 @@ def chat_say(chat, text, params=None, prefs=None):
         chat = sql("INSERT INTO chats (title,created,updated) VALUES (?,?,?)", (text[:60], now, now))
     set_chat_prefs(chat, prefs or {})
     sql("INSERT INTO messages (chat,role,text,created) VALUES (?,?,?,?)", (chat, "user", text, now))
+    if (prefs or {}).get("voice"):                    # a spoken conversation: short answers, see segments/ask
+        params = {**(params or {}), "voice": True}
     reply, jid = handle(text, "web", chat, params)
     sql("INSERT INTO messages (chat,role,text,job,created) VALUES (?,?,?,?,?)",
         (chat, "assistant", None if jid else reply, jid, time.time()))
@@ -1403,17 +1585,18 @@ class H(BaseHTTPRequestHandler):
     def say(self, text):
         """POST /api/voice/say {"text"}: reads it aloud. The answer is a stream of sentences, each as two blocks with their
         length in front (the sentence, then its sound as WAV), so the first words can start while the rest is made."""
-        if not voice.installed()["speak"]:
+        if not voice_has()["speak"]:
             raise ValueError("The voice is not installed on the laptop yet.")
         parts = voice.spoken(text)
         if not parts:
             return self.send(200, body=b"", ctype="application/octet-stream")
         for i, (shown, said, lang) in enumerate(parts):
-            sound = VOICE.say(said, lang)
+            sound, where = voice_say(said, lang)
             if not i:
                 self.send_response(200)
                 self.send_header("Content-Type", "application/octet-stream")
                 self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Voice", where)
                 self.send_header("X-Content-Type-Options", "nosniff")
                 self.send_header("Connection", "close")
                 self.end_headers()
@@ -1433,9 +1616,10 @@ class H(BaseHTTPRequestHandler):
         if not 0 < n <= 32000 * 61:
             return self.send(413, {"error": "Say it in under a minute."})
         pcm = self.rfile.read(n)
-        if not voice.installed()["hear"]:
+        if not voice_has()["hear"]:
             raise ValueError("Listening is not installed on the laptop yet.")
-        self.send(200, {"text": VOICE.hear(pcm)})
+        text, where = voice_hear(pcm)
+        self.send(200, {"text": text, "where": where})
 
     def api(self, method, p, q, body):
         """The JSON API. Raise ValueError for a problem the person can fix; None means not found."""
@@ -1443,7 +1627,12 @@ class H(BaseHTTPRequestHandler):
         if get and p == "/api/app":
             return {"version": VERSION, "segments": [s.public() for s in SEGMENTS.values()], "errors": SEGMENT_ERRORS,
                     "links": all_links(), "ntfy_topic": C["NTFY_TOPIC"] if C["NTFY_URL"] else None,
-                    "owner": C["OWNER_NAME"], "voice": voice.installed()}
+                    "owner": C["OWNER_NAME"], "voice": voice_has()}
+        if get and p == "/api/health":                    # for the watchdog, and for any monitor
+            return {"ok": bool(sql("SELECT 1 AS ok", one=True)["ok"]), "version": VERSION}
+        if post and p == "/api/voice/ready":
+            get_ready()
+            return {"ok": True}
         if get and p == "/api/status":
             return {**status(), "skills": list(SEGMENTS), "help": help_text()}
         if get and p == "/api/briefing":
@@ -1534,8 +1723,8 @@ class H(BaseHTTPRequestHandler):
             sql("DELETE FROM links WHERE id=?", (int(m.group(1)),))
             return all_links()
         if p == "/api/power" and post:
-            if body.get("do") not in ("wake", "sleep"):
-                raise ValueError("wake or sleep")
+            if body.get("do") not in ("wake", "sleep", "free", "mode-on", "mode-off"):
+                raise ValueError("wake, sleep, free, mode-on or mode-off")
             return {"job": add_job("power", body["do"], "web")}
         if p == "/api/notes" and get:
             return note_find("", 500)
@@ -1584,7 +1773,7 @@ def main():
     ap.add_argument("--new", nargs=2, metavar=("ID", "NAME"), help="start a new segment from the template")
     ap.add_argument("--check", action="store_true", help="check that every segment loads")
     a = ap.parse_args()
-    C.update(load_conf(a.conf))
+    C.update(load_conf(a.conf), CONF_PATH=a.conf)
     if a.new:
         return new_segment(*a.new)
     db_init()
@@ -1594,9 +1783,11 @@ def main():
             print(f"PROBLEM  {sid}: {why}")
         raise SystemExit(1 if SEGMENT_ERRORS else 0)
     load_settings()
-    for fn in (lambda: worker("desktop"), lambda: worker("laptop"), ntfy_listener, power_manager, cleanup, desktop_watcher, desktop_health,
-               vitals_loop, VOICE.rest):
-        threading.Thread(target=fn, daemon=True).start()
+    for name, fn in (("The queue for the PC", lambda: worker("desktop")), ("The queue for the laptop", lambda: worker("laptop")),
+                     ("Listening to the phone", ntfy_listener), ("Putting the PC to sleep", power_manager), ("Cleaning up", cleanup),
+                     ("Watching the PC", desktop_watcher), ("First look at the PC", desktop_health), ("Live readings", vitals_loop),
+                     ("Voice memory", LAPTOP_VOICE.rest), ("The watchdog", alive)):
+        threading.Thread(target=keep(name, fn, 15), name=name, daemon=True).start()
     class Server(ThreadingHTTPServer):
         daemon_threads = True
 

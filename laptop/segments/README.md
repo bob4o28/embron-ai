@@ -27,6 +27,7 @@ A segment is Python code that runs on the laptop with Embron's rights. Only add 
 | `worker_task` | Run this task on the desktop worker with the form's values. No Python needed on the laptop |
 | `commands` | First words that send a message here: `laser cut 3 mm plate` |
 | `route` | One line for the chat model: what kind of message belongs here |
+| `hints` | A pattern (regular expression) with the words that can mean this segment, in every language you use. When a message has none of them, the chat answers about a second sooner. Without `hints` the model is always asked |
 | `actions` | Forms on the segment's page: `id`, `label`, `fields` |
 | `job_actions` | Buttons and forms on a finished job (Run again, Change this part) |
 | `settings` | Fields shown under Settings: `key`, `label`, `type`, `default`, `help` |
@@ -56,9 +57,12 @@ What `ctx` gives you:
 - **Work:** `job_log(id, [lines])` (live; `2/5` in a line moves the bar), `update_job(id, status=, result=, files=, facts=)`, `job_dir(id)` for result files, `check_cancel(id)` inside long loops, `add_job(text)`, `params(job)`
 - **Desktop:** `ensure_desktop(id)` wakes it, `desktop_task(job, {"type": "slow-hello", ...})` runs a worker task and follows it to the end
 - **The model:** `llm(messages, schema=None, model=None)`, `llm_stream(messages, on_text, think=False, model=None)`. Without `model` it is the one from Settings. `chat_prefs(job["chat"])` gives the model and "think" picked in a chat
+- **Asking first:** `ask(id, action)` puts a form on one finished job, made while it ran: `{"id", "label", "title", "fields"}` as in `segment.json`. What the person sends goes to `prepare`. A number with `"warn": "text"` gets an orange box. `drawing/segment.py` uses it
 - **Memory:** `get(key)` and `set(key, value)` private to the segment, `note_find(words)`, `note_add(text)`, `history(chat)`, `sql(query, args)`
 - **Phone:** `tell_phone(id)` when a job ends, `notify(text, title=)`
 - **Settings:** `conf["MY_KEY"]`
+
+What a segment keeps with `set` or in its own tables is in the nightly backup. Files it writes itself are not.
 
 Pictures, `.stl` files and text files among the results get their own viewer in the app.
 

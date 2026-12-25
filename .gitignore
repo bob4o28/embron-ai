@@ -13,6 +13,9 @@ embron-laptop.txt
 *.pem
 jobs/
 uploads/
+backups/
+embron-*.tar.gz
+last-stop
 
 # made by tools
 __pycache__/

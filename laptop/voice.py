@@ -1,18 +1,23 @@
 #!/usr/bin/env python3
-"""voice - Embron's voice and ears, on the laptop itself. No sound ever leaves your network.
+"""voice - Embron's voice and ears, on your own machines. No sound ever leaves your network.
 
-Two parts:
+The same file works on the laptop and, when desktop/voice_setup.py was run there, on the PC (faster, while it is awake).
+Three parts:
   spoken(text)   turns written text into sentences that can be read aloud ("86.5 mm" -> "eighty-six point five
                  millimetres"), in English and Bulgarian. Plain Python, used by embron.py.
-  the engine     this file started as a program, with the Python and the models that voice-setup.sh installed.
-                 embron.py starts it when somebody wants to hear or say something, and stops it when it has been quiet
-                 for a while. It opens no port and no file: requests and sound go through its input and output.
+  the engine     this file started as a program, with the Python and the models that the voice setup installed.
+                 It opens no port and no file: requests and sound go through its input and output.
+  VoiceBox       starts that program when somebody wants to hear or say something, and stops it when it has been quiet
+                 for a while. Used by embron.py on the laptop and by server.py on the PC.
 
     python3 voice.py --say "Hello" out.wav     try the voice on the laptop
 """
-import array, datetime, io, json, os, re, struct, sys, wave
+import array, datetime, io, json, os, re, struct, subprocess, sys, threading, time, wave
 
-HOME = os.environ.get("EMBRON_VOICE") or "/opt/embron-voice"
+HERE = os.path.dirname(os.path.abspath(__file__))
+WINDOWS = os.name == "nt"
+HOME = os.environ.get("EMBRON_VOICE") or (os.path.join(os.path.dirname(HERE), "voice") if WINDOWS else "/opt/embron-voice")
+PYTHON = os.path.join(HOME, "venv", *(("Scripts", "python.exe") if WINDOWS else ("bin", "python")))
 CYR = re.compile(r"[\u0400-\u04ff]")
 
 # ------------------------------------------------------------------ numbers in words
@@ -171,13 +176,14 @@ def spoken(text, limit=6000):
         line = re.sub(r"[\U0001F000-\U0001FAFF\u2190-\u21ff\u2600-\u27bf\ufe0f]", " ", line)
         for s in re.split(r"(?<=[.!?…])\s+(?![a-zа-я])", line):
             while s.strip():                                   # very long sentences are cut at a comma, so the first words come soon
-                cut = len(s) if len(s) <= 220 else max(s.rfind(c, 60, 220) for c in ",;: ") + 1
+                cut = len(s) if len(s) <= 220 else (max(s.rfind(c, 60, 220) for c in ",;:") + 1 or s.rfind(" ", 60, 220) + 1)
                 cut = cut if cut > 0 else 220
                 piece, s = " ".join(s[:cut].split()), s[cut:]
                 if re.search(r"\w", piece):
                     lang = language(piece)
                     said = words(piece, lang)
-                    out.append((piece, said if said[-1] in ".!?…" else said.rstrip(",;: ") + ".", lang))
+                    # a piece that goes on keeps its comma, so the voice does not fall as at the end of a sentence
+                    out.append((piece, said if said[-1] in ".!?…" else said.rstrip(",;: ") + ("," if piece[-1] in ",;" or piece[-1] == ":" and re.search(r"\w", s) else "."), lang))
     return out
 
 
@@ -188,7 +194,7 @@ def folder(kind):
 
 
 def installed():
-    ok = os.path.exists(os.path.join(HOME, "venv", "bin", "python"))
+    ok = os.path.exists(PYTHON)
     return {"speak": bool(ok and folder("speak")), "hear": bool(ok and folder("hear"))}
 
 
@@ -196,29 +202,34 @@ class Engine:
     def __init__(self):
         import sherpa_onnx
         self.so, self.tts, self.asr = sherpa_onnx, None, None
-        self.threads = max(1, min(4, (os.cpu_count() or 2) // 2 + 1))
+        self.threads = max(1, min(4, (os.cpu_count() or 2) // 2 + 1))           # for understanding; speaking is not faster with more than two
 
-    def say(self, text, lang, voice, speed):
-        if not self.tts:
+    def load(self, speak=True, hear=True):
+        """Read the models from the disk now, so the first words need not wait for it."""
+        if speak and not self.tts and folder("speak"):
             d = folder("speak") + os.sep
             m = self.so.OfflineTtsSupertonicModelConfig(
                 duration_predictor=d + "duration_predictor.int8.onnx", text_encoder=d + "text_encoder.int8.onnx",
                 vector_estimator=d + "vector_estimator.int8.onnx", vocoder=d + "vocoder.int8.onnx", tts_json=d + "tts.json",
                 unicode_indexer=d + "unicode_indexer.bin", voice_style=d + "voice.bin")
-            self.tts = self.so.OfflineTts(self.so.OfflineTtsConfig(model=self.so.OfflineTtsModelConfig(supertonic=m, num_threads=self.threads)))
-        g = self.so.GenerationConfig()
-        g.sid, g.speed, g.num_steps = voice, speed, 6
-        g.extra["lang"] = lang
-        a = self.tts.generate(text, g)
-        return wav(a.samples, a.sample_rate)
-
-    def hear(self, pcm):
-        """16 kHz, 16 bit, mono sound -> text. The model finds out by itself which language it is."""
-        if not self.asr:
+            self.tts = self.so.OfflineTts(self.so.OfflineTtsConfig(model=self.so.OfflineTtsModelConfig(supertonic=m, num_threads=min(2, self.threads))))
+        if hear and not self.asr and folder("hear"):
             d = folder("hear") + os.sep
             self.asr = self.so.OfflineRecognizer.from_transducer(encoder=d + "encoder.int8.onnx", decoder=d + "decoder.int8.onnx",
                                                                  joiner=d + "joiner.int8.onnx", tokens=d + "tokens.txt",
                                                                  num_threads=self.threads, model_type="nemo_transducer")
+
+    def say(self, text, lang, voice, speed):
+        self.load(hear=False)
+        g = self.so.GenerationConfig()
+        g.sid, g.speed, g.num_steps = voice, speed, 6
+        g.extra["lang"] = lang
+        a = self.tts.generate(text, g)
+        return wav(a.samples, a.sample_rate, 0.08 if text.rstrip()[-1:] == "," else 0.25)
+
+    def hear(self, pcm):
+        """16 kHz, 16 bit, mono sound -> text. The model finds out by itself which language it is."""
+        self.load(speak=False)
         x = array.array("h")
         x.frombytes(pcm[:len(pcm) // 2 * 2])
         s = self.asr.create_stream()
@@ -227,8 +238,18 @@ class Engine:
         return s.result.text.strip()
 
 
-def wav(samples, rate):
-    x = array.array("h", (int(max(-1.0, min(1.0, v)) * 32767) for v in samples))
+def trim(x, rate, after):
+    """Cut the silence before the first and after the last sound: the voice puts about half a second at both ends of everything
+    it says. A little stays, so soft sounds are whole, and "after" seconds of quiet follow the last one."""
+    step = max(1, rate // 200)                             # looks at pieces of 5 ms
+    loud = [i for i in range(0, len(x), step) if max(map(abs, x[i:i + step])) > 100]
+    if not loud:
+        return x
+    return x[max(0, loud[0] - rate // 20):loud[-1] + step + int(rate * after)]
+
+
+def wav(samples, rate, after=0.2):
+    x = trim(array.array("h", (int(max(-1.0, min(1.0, v)) * 32767) for v in samples)), rate, after)
     b = io.BytesIO()
     with wave.open(b, "wb") as w:
         w.setnchannels(1)
@@ -256,6 +277,68 @@ def receive(f):
     return (json.loads(head), data) if len(head) == n and len(data) == m else None
 
 
+class VoiceBox:
+    """The program that speaks and listens (this file, with its own Python). It starts when it is needed and stops after
+    a quiet while, because its models take up to 1.2 GB of memory. It has no port: only this process can talk to it."""
+
+    def __init__(self, quiet_min=15):
+        self.lock, self.p, self.used, self.quiet = threading.Lock(), None, 0.0, quiet_min * 60
+
+    def start(self):
+        env = {"EMBRON_VOICE": HOME}
+        if WINDOWS:
+            env.update({k: os.environ[k] for k in ("SYSTEMROOT", "TEMP", "TMP", "PATH") if k in os.environ})
+            extra = {"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS}
+        else:
+            env["PATH"], extra = "/usr/bin:/bin", {}
+        return subprocess.Popen([PYTHON, "-I", os.path.join(HERE, "voice.py")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env, **extra)
+
+    def ask(self, head, data=b"", wait=90):
+        with self.lock:
+            if not self.p or self.p.poll() is not None:
+                self.p = self.start()
+            p, late = self.p, threading.Timer(wait, self.p.kill)
+            late.start()
+            try:
+                send(p.stdin, head, data)
+                got = receive(p.stdout)
+            except (OSError, ValueError):
+                got = None
+            finally:
+                late.cancel()
+                self.used = time.time()
+            if not got:
+                p.kill()
+                p.wait()
+                self.p = None
+                raise RuntimeError("the voice program stopped")
+        if not got[0].get("ok"):
+            raise RuntimeError(f"the voice did not work: {got[0].get('error')}")
+        return got
+
+    def ready(self):
+        self.ask({"do": "ready"})
+
+    def say(self, text, lang, voice, speed):
+        return self.ask({"do": "say", "text": text, "lang": lang, "voice": voice, "speed": speed})[1]
+
+    def hear(self, pcm):
+        return self.ask({"do": "hear"}, pcm)[0].get("text") or ""
+
+    def rest(self):
+        while True:
+            time.sleep(60)
+            with self.lock:
+                if self.p and time.time() - self.used > self.quiet:
+                    self.p.stdin.close()
+                    try:
+                        self.p.wait(5)
+                    except subprocess.TimeoutExpired:
+                        self.p.kill()
+                        self.p.wait()
+                    self.p = None
+
+
 def main():
     if len(sys.argv) == 4 and sys.argv[1] == "--say":
         e = Engine()
@@ -278,8 +361,11 @@ def main():
                 send(out, {"ok": True}, engine.say(q["text"], q["lang"], q["voice"], q["speed"]))
             elif q["do"] == "hear":
                 send(out, {"ok": True, "text": engine.hear(data)})
-            else:
+            elif q["do"] == "ready":
+                engine.load()
                 send(out, {"ok": True})
+            else:
+                send(out, {"ok": False, "error": "unknown request"})
         except Exception as e:
             send(out, {"ok": False, "error": f"{type(e).__name__}: {e}"})
 

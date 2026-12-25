@@ -7,22 +7,30 @@ Answers only localhost, Tailscale (100.64.0.0/10) and private home networks, and
 
   GET  /health                    LM Studio up?, busy?, idle time, free VRAM
   POST /jobs     {"request": "...", "vision": true}  -> {"id": "..."}
+                 "spec": {...} = sizes confirmed from a drawing (drawing.py), built without the model
   GET  /jobs                      recent jobs
   GET  /jobs/<id>                 status, log, report
   GET  /jobs/<id>/files/<name>    a result file (STEP, STL, PNG, PY, MD)
-  POST /tasks    {"type": "image"|"photos"|"book", ...}  -> {"id": "..."}  (see tasks.py)
+  POST /tasks    {"type": "drawing"|"image"|"photos"|"book", ...}  -> {"id": "..."}  (see tasks.py)
   POST /jobs/<id>/cancel          stop a job at its next step
   POST /uploads/<batch>/<name>    raw file body; pass "upload": "<batch>" in a task to use the files
+  POST /voice/hear                raw sound -> {"text"};  /voice/say {"text","lang","voice","speed"} -> WAV;  /voice/ready
+  GET  /voice/sound/<id>/<from>   the rest of a WAV that was longer than one part
+  POST /backups/<name>            keep a copy of Embron's notes and settings (X-Sha256: its checksum);  GET /backups, /backups/<name>
+  POST /mode     {"hold": true}    CAD mode: keep every model off the graphics card until {"hold": false}; jobs wait in line
   POST /sleep                     put the desktop to sleep in 10 s (if allow_sleep)
 """
-import ctypes, datetime, hmac, ipaddress, json, os, queue, re, shutil, socket, subprocess, sys, threading
+import ctypes, datetime, hmac, ipaddress, json, os, queue, re, secrets, shutil, socket, subprocess, sys, threading, time
 import urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import backup
 import cadforge
+import drawing
 import llm
 import tasks
+import voice
 
 CONF = cadforge.load_conf()
 NETS = [ipaddress.ip_network(n) for n in ("127.0.0.0/8", "::1/128", "100.64.0.0/10", "fd7a:115c:a1e0::/48",
@@ -31,13 +39,25 @@ JOBS = {}            # id -> dict(status, request, created, lines, report, dir)
 Q = queue.Queue()
 LOCK = threading.Lock()
 os.makedirs(CONF["jobs_dir"], exist_ok=True)
+BACKUPS = CONF.get("backup_dir") or os.path.join(os.path.dirname(os.path.abspath(CONF["jobs_dir"])), "backups")
 UPLOADS = os.path.join(CONF["jobs_dir"], "_uploads")
 MAX_UPLOAD, MAX_JSON = 400 << 20, 4 << 20
+SOUNDS, PART = {}, 192 << 10         # the last sentences, id -> WAV. Sent in parts: a virus scanner on the PC can stall a longer answer
+VOICE = voice.VoiceBox()             # runs on the processor, so the graphics card stays free for the models
 
 
 class Cancelled(BaseException):
     """Raised inside a job's log call after POST /jobs/<id>/cancel (BaseException, so a job's own
     `except Exception` can't swallow it)."""
+
+
+def running():
+    return any(j["status"] == "running" for j in list(JOBS.values()))
+
+
+def working():
+    """Is there work now? In CAD mode the jobs in line don't count: they start when it ends."""
+    return running() or not llm.held() and any(j["status"] == "queued" for j in list(JOBS.values()))
 
 
 def stop_if_cancelled(j):
@@ -83,6 +103,8 @@ def worker():
     while True:
         jid = Q.get()
         j = JOBS[jid]
+        while llm.held() and not j.get("cancel"):
+            time.sleep(0.5)
         if j.get("cancel"):
             j["status"] = "cancelled"
             continue
@@ -107,12 +129,15 @@ def worker():
             else:
                 if j.get("vision") is False:
                     conf["vision"] = False
-                tasks.free_comfy(conf, log)        # ComfyUI may still hold the GPU from an image job
-                try:
-                    llm.make_room(conf, log=log)       # and so may a big model picked in the chat
-                except (OSError, ValueError, subprocess.SubprocessError):
-                    pass
-                job = cadforge.Job(j["request"], j["dir"], conf, log=log)
+                spec = j.get("spec")
+                if not spec or str(spec.get("extra") or "").strip():
+                    tasks.free_comfy(conf, log)        # ComfyUI may still hold the GPU from an image job
+                    try:
+                        llm.make_room(conf, log=log)       # and so may a big model picked in the chat
+                        llm.fetch(conf)
+                    except (OSError, ValueError, subprocess.SubprocessError):
+                        pass
+                job = cadforge.Job(j["request"], j["dir"], conf, log=log, spec=spec)
                 j["report"] = job.run()
             j["status"] = j["report"]["status"]
         except Cancelled:
@@ -123,6 +148,8 @@ def worker():
             j["lines"].append(f"crashed: {e}")
         if j.get("task") and j["params"].get("upload_dir"):
             shutil.rmtree(j["params"]["upload_dir"], ignore_errors=True)
+        if llm.held():                             # CAD mode was turned on during this job: now the card can be emptied
+            llm.HOLD["free"] = True
         Q.task_done()
 
 
@@ -145,14 +172,19 @@ class H(BaseHTTPRequestHandler):
         given = self.headers.get("Authorization") or ""
         return bool(CONF.get("token")) and hmac.compare_digest(given.encode(), f"Bearer {CONF['token']}".encode())
 
-    def send(self, code, obj=None, body=None, ctype="application/json"):
+    def send(self, code, obj=None, body=None, ctype="application/json", extra=None):
         data = body if body is not None else json.dumps(obj).encode()
+        if code == 200 and self.path.startswith("/voice/"):      # the caller hangs up, not we: a virus scanner on the PC can
+            self.protocol_version = "HTTP/1.1"                   # lose the end of the sound when the line is closed right after it
+            self.close_connection = False
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("X-Content-Type-Options", "nosniff")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
         self.end_headers()
-        for i in range(0, len(data), 65536):      # in pieces: Avast's web filter stalls on one very big write
+        for i in range(0, len(data), 65536):      # in pieces: some virus scanners stall on one very big write
             self.wfile.write(data[i:i + 65536])
 
     def do_GET(self):
@@ -162,9 +194,9 @@ class H(BaseHTTPRequestHandler):
         if p == "/health":
             models, gpu = lmstudio_models(), cadforge.gpu_info()
             return self.send(200, {"ok": True, "lmstudio": models is not None, "models": models or [],
-                                   "busy": any(j["status"] in ("queued", "running") for j in JOBS.values()),
+                                   "busy": working(), "hold": llm.held(), "model_in": llm.USED["model"], "voice": voice.installed(),
                                    "queue": Q.qsize(), "idle_s": idle_seconds(), "vram_free_mb": gpu and gpu["free_mb"], "gpu": gpu,
-                                   "inbox": CONF.get("inbox_dir"),
+                                   "inbox": CONF.get("inbox_dir"), "disks": backup.disks([os.environ.get("SystemDrive", "") + os.sep, CONF["jobs_dir"]]),
                                    "tasks": ["cad"] + sorted(tasks.RUNNERS), "host": os.environ.get("COMPUTERNAME")})
         if p == "/llm/models":
             try:
@@ -174,6 +206,15 @@ class H(BaseHTTPRequestHandler):
         if p == "/jobs":
             rows = sorted(JOBS.values(), key=lambda j: j["id"], reverse=True)[:30]
             return self.send(200, [{"id": j["id"], "status": j["status"], "request": j["request"]} for j in rows])
+        if p == "/backups":
+            return self.send(200, [{**b, "sha256": backup.digest(os.path.join(BACKUPS, b["name"]))} for b in backup.listing(BACKUPS)])
+        if p.startswith("/backups/") and backup.good_name(p[9:]) and os.path.isfile(os.path.join(BACKUPS, p[9:])):
+            with open(os.path.join(BACKUPS, p[9:]), "rb") as f:
+                return self.send(200, body=f.read(), ctype="application/gzip")
+        m = re.fullmatch(r"/voice/sound/([0-9a-f]{16})/(\d{1,9})", p)
+        if m and m.group(1) in SOUNDS:
+            at = int(m.group(2))
+            return self.send(200, body=SOUNDS[m.group(1)][at:at + PART], ctype="application/octet-stream")
         m = re.fullmatch(r"/jobs/([\w-]+)", p)
         if m and m.group(1) in JOBS:
             j = JOBS[m.group(1)]
@@ -203,18 +244,44 @@ class H(BaseHTTPRequestHandler):
             self.wfile.flush()
 
         try:
-            bad = llm.chat(CONF, body, write)
+            bad = llm.chat(CONF, body, write, working)
         except OSError:                   # cancelled in the app
             return
         if bad:
             self.send(bad[0], {"error": bad[1]})
+
+    def speech(self, p, n):
+        """The voice for the laptop. The sound is not kept."""
+        if n > (32000 * 61 if p == "/voice/hear" else 20000):
+            return self.send(413, {"error": "too big"})
+        raw, has = self.rfile.read(n), voice.installed()
+        try:
+            if p == "/voice/hear" and has["hear"]:
+                return self.send(200, {"text": VOICE.hear(raw)})
+            if p == "/voice/ready" and any(has.values()):
+                VOICE.ready()
+                return self.send(200, {"ok": True})
+            if p == "/voice/say" and has["speak"]:
+                q = json.loads(raw)
+                sound, sid = VOICE.say(str(q["text"])[:1000], "bg" if q.get("lang") == "bg" else "en", min(9, max(0, int(q.get("voice") or 0))),
+                                                     min(2.0, max(0.5, float(q.get("speed") or 1)))), secrets.token_hex(8)
+                if len(sound) > PART:
+                    SOUNDS[sid] = sound
+                    for old in list(SOUNDS)[:-6]:
+                        SOUNDS.pop(old, None)
+                return self.send(200, body=sound[:PART], ctype="application/octet-stream", extra={"X-Sound": f"{sid} {len(sound)}"})
+        except (ValueError, KeyError, TypeError):
+            return self.send(400, {"error": "bad request"})
+        except (RuntimeError, OSError) as e:
+            return self.send(500, {"error": str(e)})
+        return self.send(404, {"error": "the voice is not installed on this PC"})
 
     def do_POST(self):
         if not self.allowed():
             return self.send(403, {"error": "forbidden"})
         n = self.headers.get("Content-Length") or "0"
         n = int(n) if n.isdecimal() else -1
-        if not 0 <= n <= (MAX_UPLOAD if self.path.startswith("/uploads/") else MAX_JSON):
+        if not 0 <= n <= (MAX_UPLOAD if self.path.startswith(("/uploads/", "/backups/")) else MAX_JSON):
             return self.send(413, {"error": "too big"})
         m = re.fullmatch(r"/uploads/([\w-]+)/([^/]+)", self.path)
         if m:
@@ -229,6 +296,15 @@ class H(BaseHTTPRequestHandler):
                     f.write(chunk)
                     n -= len(chunk)
             return self.send(200, {"ok": n == 0, "name": name})
+        if self.path.startswith("/backups/"):
+            try:
+                backup.receive(BACKUPS, self.path[9:], self.rfile.read, n, self.headers.get("X-Sha256"))
+                backup.prune(BACKUPS)
+            except (ValueError, OSError) as e:
+                return self.send(400, {"error": str(e)})
+            return self.send(200, {"ok": True})
+        if self.path in ("/voice/hear", "/voice/say", "/voice/ready"):
+            return self.speech(self.path, n)
         try:
             body = json.loads(self.rfile.read(n) or b"{}")
         except ValueError:
@@ -238,16 +314,30 @@ class H(BaseHTTPRequestHandler):
         p = self.path.rstrip("/")
         if p == "/llm/chat":
             return self.chat(body)
+        if p == "/llm/free":
+            if working():
+                return self.send(409, {"error": "The PC is working on a job. Its models leave the graphics card when it is done."})
+            return self.send(200, {"free_mb": llm.free_now(CONF)})
+        if p == "/mode":
+            if not isinstance(body.get("hold"), bool):
+                return self.send(400, {"error": "hold must be true or false"})
+            mb = llm.hold(CONF, body["hold"], running)
+            if body["hold"]:
+                VOICE.used = 0.0                   # the voice program stops too, its memory is free within a minute; the laptop speaks
+            return self.send(200, {"hold": llm.held(), "free_mb": mb, "busy": running() or bool(llm.ASKING[0])})
         if p == "/jobs":
             text = str(body.get("request") or "").strip()
             if not text or len(text) > 4000:
                 return self.send(400, {"error": "request missing or too long"})
+            spec = body.get("spec")
+            if spec is not None and not drawing.is_spec(spec):
+                return self.send(400, {"error": "bad spec"})
             with LOCK:
                 jid = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
                 while jid in JOBS:
                     jid += "x"
                 JOBS[jid] = {"id": jid, "status": "queued", "request": text, "created": jid, "lines": [],
-                             "dir": os.path.join(CONF["jobs_dir"], jid), "vision": body.get("vision", True)}
+                             "dir": os.path.join(CONF["jobs_dir"], jid), "vision": body.get("vision", True), "spec": spec}
             Q.put(jid)
             return self.send(200, {"id": jid, "status": "queued"})
         if p == "/tasks":
@@ -271,7 +361,7 @@ class H(BaseHTTPRequestHandler):
         if p == "/sleep":
             if not CONF.get("allow_sleep"):
                 return self.send(403, {"error": "allow_sleep is off in cadforge.json"})
-            if any(j["status"] in ("queued", "running") for j in JOBS.values()):
+            if working():
                 return self.send(409, {"error": "busy"})
             ps = "Start-Sleep 10; Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false)"
             subprocess.Popen(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
@@ -301,6 +391,8 @@ def main():
         raise SystemExit("There is no token of 16 characters or more in cadforge.json. Run install-cadforge.ps1: it makes one.")
     load_old_jobs()
     threading.Thread(target=worker, daemon=True).start()
+    threading.Thread(target=VOICE.rest, daemon=True).start()
+    threading.Thread(target=llm.give_back, args=(CONF, working, running), daemon=True).start()
     srv = Server((CONF.get("bind", "0.0.0.0"), int(CONF["port"])), H)
     print(f"CadForge worker on :{CONF['port']}  jobs in {CONF['jobs_dir']}  model {CONF['model']}", flush=True)
     srv.serve_forever()

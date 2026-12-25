@@ -112,7 +112,7 @@ class App(unittest.TestCase):
             c.putheader(k, v)
         c.endheaders()
         self.assertEqual(c.getresponse().status, 413)
-        for path in ("/api/voice/say", "/api/voice/hear", "/api/briefing"):
+        for path in ("/api/voice/say", "/api/voice/hear", "/api/voice/ready", "/api/briefing"):
             self.assertEqual(self.code("POST", path, {"text": "x"}, headers={"X-Embron": "1", "Origin": "https://evil.example"}), 403)
             self.assertEqual(self.code("POST", path, {"text": "x"}, headers={"X-Embron": "1", "Tailscale-Funnel-Request": "?1"}), 403)
         self.assertEqual(self.code("POST", "/api/voice/say", {"text": "x"}), 400)                                # not installed here
@@ -133,12 +133,15 @@ class Worker(unittest.TestCase):
         import shutil
         app = os.path.join(d, "app")
         shutil.copytree(os.path.join(ROOT, "desktop", "cadforge"), app)
+        for n in ("voice.py", "backup.py"):
+            shutil.copy(os.path.join(ROOT, "laptop", n), app)                   # install-cadforge.ps1 does the same
         os.rename(os.path.join(app, "runners", "_example.py"), os.path.join(app, "runners", "example.py"))
         cls.conf = {"token": TOKEN, "port": cls.port, "bind": "127.0.0.1", "jobs_dir": cls.jobs, "allow_sleep": False, "inbox_dir": "",
                     "photo_roots": [cls.photos], "lightcraft_dir": os.path.join(d, "lc"), "lmstudio_url": "http://127.0.0.1:9/v1"}
         cls.app = app
         cls.write(cls.conf)
-        cls.p = subprocess.Popen([sys.executable, "-B", "server.py"], cwd=app, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        cls.p = subprocess.Popen([sys.executable, "-B", "server.py"], cwd=app, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 env={**os.environ, "EMBRON_VOICE": os.path.join(d, "none")})
         wait(cls.port)
 
     @classmethod
@@ -164,11 +167,19 @@ class Worker(unittest.TestCase):
             time.sleep(0.1)
         self.fail("job did not end")
 
+    def test_voice(self):
+        self.assertEqual(json.loads(self.ask("GET", "/health")[1])["voice"], {"speak": False, "hear": False})
+        for p in ("/voice/hear", "/voice/say", "/voice/ready"):
+            self.assertEqual(self.ask("POST", p, {"text": "x"}, token=None)[0], 403)
+            self.assertEqual(self.ask("POST", p, {"text": "x"})[0], 404)                       # not installed here
+        self.assertEqual(self.ask("POST", "/voice/say", {"text": "x" * 30000})[0], 413)
+        self.assertEqual(self.ask("GET", "/voice/say")[0], 404)
+
     def test_token(self):
         self.assertEqual(self.ask("GET", "/health")[0], 200)
         for t in (None, "", "wrong", TOKEN + "x", TOKEN[:-1]):
             for m, p, b in (("GET", "/health", None), ("GET", "/jobs", None), ("POST", "/jobs", {"request": "x"}), ("POST", "/sleep", {}),
-                            ("POST", "/llm/chat", {}), ("POST", "/tasks", {"type": "photos"})):
+                            ("POST", "/llm/chat", {}), ("POST", "/mode", {"hold": True}), ("POST", "/tasks", {"type": "photos"})):
                 self.assertEqual(self.ask(m, p, b, token=t)[0], 403, (t, p))
 
     def test_does_not_start_without_a_token(self):

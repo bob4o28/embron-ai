@@ -68,6 +68,17 @@ class Runner(unittest.TestCase):
                 self.assertTrue(m["ok"], m.get("error"))
                 self.assertTrue(m["valid"] and m["made"])
 
+    def test_spun_corners_keep_the_thickness(self):
+        """A cup against the same cup made another way: a filleted block with a filleted pocket."""
+        import cadquery as cq
+        import smlib
+        for t in (1, 2, 4):
+            whole = cq.Workplane("XY").circle(50 + t).extrude(50 + t).faces("<Z").edges().fillet(8 + t)
+            pocket = cq.Workplane("XY").workplane(offset=t).circle(50).extrude(60).faces("<Z").edges().fillet(8)
+            true = whole.cut(pocket).val().Volume()
+            for profile, datum in (([(0, 0), (50, 0, 8), (50, 50)], "inner"), ([(0, 0), (50 + t, 0, 8 + t), (50 + t, 50 + t)], "outer")):
+                self.assertAlmostEqual(smlib.spun_shell(profile, t, datum).val().Volume() / true, 1, places=4)
+
     def test_hostile_scripts(self):
         for name, code in BAD.items():
             with self.subTest(name):

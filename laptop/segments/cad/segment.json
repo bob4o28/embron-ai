@@ -11,6 +11,7 @@
     "part"
   ],
   "route": "make a 3D CAD model / STEP file of any mechanical part: shaft, bushing, block, housing, enclosure, mount, flange, plate, bracket, 3D-printed part, sheet-metal or spun part",
+  "hints": "\\b(cad|step|stl|3d|model|parts?|shafts?|bush\\w*|blocks?|housings?|enclosures?|cases?|mounts?|flanges?|plates?|brackets?|sheets?|spun|hoppers?|cones?|cylinders?|tubes?|pipes?|dis[ck]s?|rings?|box(es)?|holes?|drill\\w*|bend\\w*|bent|bolts?|gears?|thick\\w*|diameter|chamfer|mm|millimet\\w+|make|create|build|design\\w*|draw\\w*|generate)\\b|\\d\\s*(mm|x|by)\\b|(част|детайл|вал(а|ът|че)?\\b|втулк|блок|корпус|кутия|стойк|фланец|плоч|планк|скоб|ламарин|конус|цилинд|тръб|диск|пръстен|отвор|дупк|огън|огъв|милиметр|мм\\b|дебел|диамет|направи|създай|изработ|проектир|чертеж|начерт|нарисув|модел|генерир)",
   "actions": [
     {
       "id": "make",

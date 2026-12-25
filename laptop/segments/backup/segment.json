@@ -1,0 +1,52 @@
+{
+  "id": "backup",
+  "name": "Backup and check",
+  "order": 75,
+  "about": "Copies of your notes, chats and settings every night, and a warning when something stops.",
+  "help": [
+    "back up now  - copy your notes, chats and settings",
+    "self-check  - is everything working"
+  ],
+  "settings": [
+    {
+      "key": "BACKUP_HOUR",
+      "label": "Make the nightly backup at",
+      "unit": "o'clock",
+      "type": "number",
+      "default": "3"
+    },
+    {
+      "key": "BACKUP_KEEP",
+      "label": "Keep every backup for",
+      "unit": "days",
+      "type": "number",
+      "default": "14",
+      "help": "After that, one a week for eight more weeks."
+    },
+    {
+      "key": "BACKUP_PC",
+      "label": "Keep a second copy on the PC",
+      "type": "switch",
+      "default": "1"
+    },
+    {
+      "key": "CHECK_WATCH",
+      "label": "Message my phone when something stops working",
+      "type": "switch",
+      "default": "1"
+    },
+    {
+      "key": "CHECK_PC_GB",
+      "label": "Warn when a disk of the PC has less than",
+      "unit": "GB free",
+      "type": "number",
+      "default": "15"
+    },
+    {
+      "key": "CHECK_SERVICES",
+      "label": "Also when one of the services to check stops",
+      "type": "switch",
+      "default": "0"
+    }
+  ]
+}

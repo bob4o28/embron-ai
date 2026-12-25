@@ -1,0 +1,10 @@
+{
+  "id": "quick",
+  "name": "Quick answers",
+  "order": 1,
+  "about": "The time, sums, timers and what is going on, answered at once without the PC",
+  "hidden": true,
+  "help": [
+    "what time is it / 15% of 80 / set a timer for 10 minutes  - answered at once"
+  ]
+}

@@ -18,6 +18,6 @@ The icons, code and web app were made for this project. The files in `examples/`
 
 The voices are the ones that come with Supertonic. None of them was chosen or changed to copy an actor. The look, animations and sounds of the app were made for this project.
 
-**Installed by `install-cadforge.ps1`, not included here**: CadQuery (Apache 2.0, built on Open CASCADE, LGPL 2.1 with an exception) and Matplotlib (its own BSD-style license).
+**Installed by `install-cadforge.ps1`, not included here**: CadQuery (Apache 2.0, built on Open CASCADE, LGPL 2.1 with an exception), Matplotlib (its own BSD-style license), SciPy (BSD) and pypdfium2, which opens PDF drawings (Apache 2.0 or BSD, with Google's PDFium inside).
 
 **Used if you have them, not included**: LM Studio, ComfyUI, LightRAG, ntfy, Tailscale, Open WebUI and the models you load. Each has its own terms. SolidWorks is a trademark of its owner; Embron only makes STEP files that it can open.

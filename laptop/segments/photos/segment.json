@@ -13,6 +13,7 @@
     "edit-photos"
   ],
   "route": "edit / retouch / colour-grade photos from a shoot in the owner's own style (LightCraft)",
+  "hints": "\\b(photos?|pictures?|shoots?|raws?|retouch\\w*|lightroom|lightcraft|edit\\w*|colou?r.?grad\\w*)\\b|(снимк|фото|ретуш|обработ|редактир|заснем|сесия)",
   "actions": [
     {
       "id": "folder",

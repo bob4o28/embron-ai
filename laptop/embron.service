@@ -9,6 +9,10 @@ Group=embron
 ExecStart=/usr/bin/python3 /opt/embron/embron.py --conf /etc/embron.conf
 Restart=always
 RestartSec=10
+# Embron reports every 30 s that it still answers. When it has been silent this long it hangs, and is started again
+WatchdogSec=300
+# why it stopped, for the self-check: "success" is a normal stop
+ExecStopPost=/bin/sh -c 'echo "$$SERVICE_RESULT" > /srv/embron/last-stop'
 # hardening: Embron only needs its data folder and the network
 NoNewPrivileges=yes
 ProtectSystem=strict

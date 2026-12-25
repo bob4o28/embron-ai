@@ -100,7 +100,7 @@ def spun_shell(profile, thickness, datum="inner", flange=0.0, flange_up=False):
     other = offset(pts)
     if closed_bottom:
         other[0] = (0.0, other[0][1])
-    # Corner radii on the other surface: concentric (r - t on the inside of the bend).
+    # Corner radii on the other surface: concentric, so the sheet keeps its thickness (r + t on the outside of the bend, r - t inside).
     other_r = []
     for i in range(len(pts)):
         if radii[i] <= 0 or i == 0 or i == len(pts) - 1:
@@ -109,7 +109,7 @@ def spun_shell(profile, thickness, datum="inner", flange=0.0, flange_up=False):
         a = _unit((pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]))
         b = _unit((pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]))
         cross = a[0] * b[1] - a[1] * b[0]          # >0: turns left (toward inside)
-        convex_on_other = (cross > 0) == (side > 0)
+        convex_on_other = (cross > 0) == (side < 0)   # the arc centre is on the far side from "other"
         other_r.append(radii[i] + t if convex_on_other else max(radii[i] - t, 0.0))
 
     wp = cq.Workplane("XZ").moveTo(*pts[0])

@@ -26,7 +26,7 @@ install -d -o embron -g embron -m 750 /srv/embron /srv/embron/jobs /srv/embron/s
 install -d /opt/embron
 rm -rf /opt/embron/segments /opt/embron/web /opt/embron/skills      # the kit's own copies; yours are in /srv/embron/segments
 install -m 755 "$HERE/embron.py" /opt/embron/embron.py
-install -m 644 "$HERE/voice.py" "$HERE/voice-requirements.txt" /opt/embron/
+install -m 644 "$HERE/voice.py" "$HERE/backup.py" "$HERE/voice-requirements.txt" /opt/embron/
 install -m 755 "$HERE/voice-setup.sh" /opt/embron/voice-setup.sh
 cp -r "$HERE/segments" "$HERE/web" /opt/embron/
 find /opt/embron -name __pycache__ -prune -exec rm -rf {} +
@@ -55,6 +55,11 @@ if [[ -f $HERE/from-desktop.txt ]]; then
   rm -f "$HERE/from-desktop.txt"
 fi
 chown root:embron $CONF; chmod 640 $CONF
+
+if [[ -f /srv/embron/embron.db ]]; then
+  echo "== Backup before the update"
+  runuser -u embron -- python3 -B /opt/embron/backup.py make before-update || warn "no backup was made. Your notes and chats are not touched by the update"
+fi
 
 echo "== Phone app address (Tailscale HTTPS)"
 NAME=$(tailscale status --json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))' 2>/dev/null || true)
@@ -106,8 +111,8 @@ if [[ -d $VOICE/speak && ! -d $VOICE/hear ]]; then bash /opt/embron/voice-setup.
 elif [[ -d $VOICE/speak ]]; then bash /opt/embron/voice-setup.sh || true
 elif [[ -t 0 && ! -f /srv/embron/no-voice ]]; then
   echo
-  read -rp "Give Embron a voice, so you can talk with it? It downloads 620 MB once and then works offline. [Y/n] " A || A=n
-  if [[ $A =~ ^[Nn] ]]; then touch /srv/embron/no-voice; echo "  Later:  sudo bash /opt/embron/voice-setup.sh"
+  read -rp "Give Embron a voice, so you can talk with it? It downloads 800 MB once and then works offline. [Y/n] " A || A=n
+  if [[ $A =~ ^[Nn] ]]; then runuser -u embron -- touch /srv/embron/no-voice; echo "  Later:  sudo bash /opt/embron/voice-setup.sh"
   else bash /opt/embron/voice-setup.sh || warn "Embron works without the voice. Try it again with:  sudo bash /opt/embron/voice-setup.sh"; fi
 fi
 

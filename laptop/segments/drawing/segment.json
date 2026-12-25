@@ -1,0 +1,79 @@
+{
+  "id": "drawing",
+  "name": "Drawing to part",
+  "order": 11,
+  "about": "Photograph a drawing or a sketch. Embron reads the sizes, you confirm them, and it builds the STEP file.",
+  "needs": [
+    "desktop"
+  ],
+  "worker_task": "drawing",
+  "actions": [
+    {
+      "id": "read",
+      "label": "Read the drawing",
+      "fields": [
+        {
+          "name": "files",
+          "type": "files",
+          "label": "Picture",
+          "accept": "image/*,.pdf",
+          "required": true,
+          "help": "One part at a time, up to 4 pictures or PDF pages. Hold the phone straight above the paper, in even light, with the text upright."
+        },
+        {
+          "name": "part",
+          "type": "choice",
+          "label": "Kind of part",
+          "options": [
+            "Find out by itself",
+            "Disc or flange",
+            "Turned part",
+            "Flat plate",
+            "Block or housing",
+            "Bent sheet metal",
+            "Spun part",
+            "Something else"
+          ]
+        },
+        {
+          "name": "hint",
+          "type": "text",
+          "label": "Anything it should know",
+          "placeholder": "Only the part on the left. The sheet is 2 mm."
+        }
+      ]
+    }
+  ],
+  "job_actions": [
+    {
+      "id": "again",
+      "label": "Read it again",
+      "fields": [
+        {
+          "name": "part",
+          "type": "choice",
+          "label": "Kind of part",
+          "options": [
+            "Find out by itself",
+            "Disc or flange",
+            "Turned part",
+            "Flat plate",
+            "Block or housing",
+            "Bent sheet metal",
+            "Spun part",
+            "Something else"
+          ]
+        },
+        {
+          "name": "hint",
+          "type": "text",
+          "label": "Anything it should know",
+          "placeholder": "The 15 is the depth of the pocket."
+        }
+      ]
+    }
+  ],
+  "help": [
+    "Drawing to part: open it in the app and send a photo of the drawing"
+  ]
+}

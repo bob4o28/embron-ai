@@ -15,7 +15,7 @@ if (Test-Path $mySetup) {
 New-Item -ItemType Directory -Force $App, "$Root\jobs" | Out-Null
 
 Write-Host "== Copying the app to $App"
-Copy-Item "$PSScriptRoot\cadforge\*.py" $App -Force
+Copy-Item "$PSScriptRoot\cadforge\*.py", "$PSScriptRoot\..\laptop\voice.py", "$PSScriptRoot\..\laptop\backup.py" $App -Force
 New-Item -ItemType Directory -Force "$App\runners" | Out-Null
 Copy-Item "$PSScriptRoot\cadforge\runners\*" "$App\runners" -Force
 Copy-Item "$PSScriptRoot\start-cadforge.pyw", "$PSScriptRoot\run-tests.ps1" $Root -Force
@@ -23,8 +23,15 @@ Copy-Item "$PSScriptRoot\start-cadforge.pyw", "$PSScriptRoot\run-tests.ps1" $Roo
 Write-Host "== Python environment (CadQuery needs Python 3.10-3.13; using 3.12)"
 if (-not (Test-Path "$Root\venv\Scripts\python.exe")) { py -3.12 -m venv "$Root\venv" }
 & "$Root\venv\Scripts\python.exe" -m pip install -q --upgrade pip
-& "$Root\venv\Scripts\python.exe" -m pip install -q "cadquery==2.8.*" "matplotlib==3.*"
+& "$Root\venv\Scripts\python.exe" -m pip install -q "cadquery==2.8.*" "matplotlib==3.*" "scipy==1.*" "pypdfium2==5.*"
 & "$Root\venv\Scripts\python.exe" -c "import cadquery; print('  CadQuery', cadquery.__version__)"
+
+if (-not (Test-Path "$Root\voice\hear\READY") -and -not (Test-Path "$Root\no-voice")) {
+  Write-Host "== Voice"
+  $a = Read-Host "Let this PC do the voice while it is awake? Faster than the laptop. It downloads 800 MB once. [Y/n]"
+  if ($a -match '^[Nn]') { New-Item -ItemType File -Force "$Root\no-voice" | Out-Null; Write-Host "  Later: & `"$Root\venv\Scripts\python.exe`" desktop\voice_setup.py" }
+  else { & "$Root\venv\Scripts\python.exe" "$PSScriptRoot\voice_setup.py"; if ($LASTEXITCODE) { Write-Host "  [!!] Embron works without it: the laptop does the voice" } }
+}
 
 Write-Host "== Settings"
 $conf = "$App\cadforge.json"

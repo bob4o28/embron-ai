@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # voice-setup.sh - give Embron a voice and ears on this laptop. embron-setup.sh offers it; you can also run it yourself:
-#   sudo bash voice-setup.sh          speaking and listening (620 MB to download, 1.3 GB on the disk while it installs)
+#   sudo bash voice-setup.sh          speaking and listening (800 MB to download, 1.3 GB must be free)
 #   sudo bash voice-setup.sh speak    only speaking (130 MB)
 #   sudo bash voice-setup.sh remove   take it off again
 # The downloads are checked against the checksums below. After that no sound and no text leaves your network.
@@ -56,8 +56,28 @@ get(){ # folder, release, name, checksum, size, files
 }
 get speak tts-models sherpa-onnx-supertonic-3-tts-int8-2026-05-11 82fa96f91c4ef8abaae3a14a3f4153facf88bed821d1f7331cec2700f432c427 "130 MB" \
   LICENSE duration_predictor.int8.onnx text_encoder.int8.onnx vector_estimator.int8.onnx vocoder.int8.onnx tts.json unicode_indexer.bin voice.bin
-[[ $WHAT == speak ]] || get hear asr-models sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8 a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1 "490 MB" \
-  README.md encoder.int8.onnx decoder.int8.onnx joiner.int8.onnx tokens.txt
+# understanding: single files from one fixed revision, because the archive on GitHub is packed again now and then
+get_hear(){
+  local dir=$V/hear new=$V/hear.new name sum
+  local from=https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/47ae16ffe8296c615b38407145d645adf5f9e8c0
+  if [[ -s $dir/READY ]]; then ok "hear model is there"; return; fi
+  echo "  downloading the hear model (670 MB)"
+  mkdir -p "$new"
+  while read -r name sum; do
+    echo "$sum  $new/$name" | sha256sum -c --quiet 2>/dev/null && continue       # here already, from a run that broke off
+    curl -fL --retry 5 --retry-delay 3 -C - --progress-bar -o "$new/$name" "$from/$name" || stop "the download broke off. Run this again to go on where it stopped"
+    echo "$sum  $new/$name" | sha256sum -c --quiet || { rm -f "$new/$name"; stop "the download is not the file that was expected, so it was deleted"; }
+  done <<'FILES'
+encoder.int8.onnx 269c3819b33395c9a85b68afa6378d76cb52ccb2f38cb9e657285c23e0a1ebe8
+decoder.int8.onnx 0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5
+joiner.int8.onnx cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98
+tokens.txt d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d
+README.md 701a3375e3fe77308d280c673d34146162d2f1602b44f97d99086e3f537a1119
+FILES
+  rm -rf "$dir"; echo 47ae16f > "$new/READY"; mv "$new" "$dir"
+  ok "hear model"
+}
+[[ $WHAT == speak ]] || get_hear
 chown -R root:root "$V"; chmod -R u=rwX,go=rX "$V"
 
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT

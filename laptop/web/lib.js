@@ -196,8 +196,9 @@ export function form(action, run, opts = {}) {
         placeholder: f.placeholder || '', required: !!f.required, value: f.default ?? '' });
       get[f.name] = () => input.value;
     }
-    add(el, h('div', { class: 'field ' + type }, label,
+    add(el, h('div', { class: 'field ' + type + (f.warn ? ' doubt' : '') }, label,
       f.unit ? h('div', { class: 'unit' }, input, h('span', {}, f.unit)) : input,
+      f.warn && h('p', { class: 'check' }, f.warn),
       f.help && h('p', { class: 'help' }, f.help),
       f.examples && h('details', { class: 'examples' }, h('summary', {}, 'Examples'),
         f.examples.map(x => h('button', { type: 'button', onclick: () => { input.value = x; input.focus(); } }, x)))));
@@ -266,6 +267,7 @@ export function jobView(job, opts = {}) {
       pics.length > 0 && h('div', { class: 'pics' + (pics.length > 1 ? ' many' : '') }, pics.map(([f, u]) => h('a', { href: u, target: '_blank' }, h('img', { src: u, alt: f, loading: 'lazy' })))),
       !busy(j) && j.result && (j.status === 'failed' ? h('p', { class: 'problem' }, j.result) : md(j.result)),
       others.length > 0 && h('div', { class: 'filelist' }, others.map(([f, u]) => h('a', { href: u + '?dl', download: f, class: /\.(step|stp)$/i.test(f) ? 'btn main' : 'btn' }, icon('down'), f))),
+      !busy(j) && j.params?.ask && h('section', { class: 'asked' }, j.params.ask.title && h('h2', {}, j.params.ask.title), form(j.params.ask, p => send(j.params.ask, p), { keep: true })),
       actions(seg),
       !opts.inChat && j.log.length > 0 && !busy(j) && h('details', { class: 'steps' }, h('summary', {}, 'What it did'), h('pre', {}, j.log.join('\n'))));
     if (busy(j)) live();
@@ -281,14 +283,15 @@ export function jobView(job, opts = {}) {
     const st = el.querySelector('.state .st');
     if (st) st.textContent = STATUS[j.status];
   };
+  const slot = h('div', { class: 'slot' });
+  const send = async (a, params) => {
+    const r = await api(`jobs/${j.id}/do`, { action: a.id, params });
+    fill(slot);
+    if (r.reply) return toast(r.reply);
+    opts.onNew ? opts.onNew(r.job) : go(`#/jobs/${r.job}`);
+  };
   const actions = seg => {
-    const slot = h('div', { class: 'slot' });
-    const send = async (a, params) => {
-      const r = await api(`jobs/${j.id}/do`, { action: a.id, params });
-      fill(slot);
-      if (r.reply) return toast(r.reply);
-      opts.onNew ? opts.onNew(r.job) : go(`#/jobs/${r.job}`);
-    };
+    fill(slot); delete slot.dataset.sure;
     return [h('div', { class: 'row' },
       busy(j) && h('button', { class: 'btn', onclick: act(async () => { await api(`jobs/${j.id}/cancel`, {}); toast('Stopping at the next step.'); }) }, icon('stop'), 'Cancel'),
       ['ask', 'auto'].includes(j.kind) && ['failed', 'cancelled'].includes(j.status) && h('button', { class: 'btn main', onclick: retry }, icon('again'), 'Try again'),
