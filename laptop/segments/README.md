@@ -45,7 +45,7 @@ All functions are optional. `job` is a dict with `id`, `text`, `status`, `source
 | `run(job, ctx)` | The queued work |
 | `instant(text, ctx, source)` | Every chat or phone message, before the queue. Return an answer, or `None` to pass |
 | `prepare(action, params, job, ctx)` | Turns a form into `(request text, params)` |
-| `follow_up(prev, text, ctx)` | In a chat, "make it bigger" after one of your jobs becomes a full request |
+| `follow_up(prev, text, ctx)` | In a chat, "make it bigger" after one of your jobs becomes a full request. Return the text, or `(text, params)` |
 | `api(method, path, body, ctx)` | Data for your own screen, at `/api/s/<id>/x/<path>` |
 | `card(ctx)` | A card on the home screen: `{"title": ..., "lines": [[left, right], ...]}`. Add `"marks": [8.5, 17]` (hours of the day) to put dots on the 24-hour dial |
 | `briefing(ctx, lang)` | A list of short sentences for the spoken briefing, in `"en"` or `"bg"`. Return `None` when there is nothing to say |

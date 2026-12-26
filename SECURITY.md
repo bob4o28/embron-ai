@@ -22,6 +22,7 @@ Embron is made for one household, inside a private Tailscale network. It is not 
 **The worker on the PC (port 6710)**
 - Needs a token for every request, and does not start without one. The installer makes a random one.
 - The Windows firewall rule lets in only the home network and the tailnet.
+- Picture edits only use the files sent with the job. They are opened as JPG, PNG, WEBP, BMP or TIFF and nothing else.
 - Photo jobs may only read the folders in `photo_roots`, and never network folders.
 
 **Backups**

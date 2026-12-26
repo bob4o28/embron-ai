@@ -2,7 +2,7 @@
   "id": "image",
   "name": "Pictures",
   "order": 20,
-  "about": "Make pictures from a description with FLUX.2 on your own GPU.",
+  "about": "Make pictures from a description, or change a picture you have, with FLUX.2 on your own GPU.",
   "needs": [
     "desktop"
   ],
@@ -13,7 +13,7 @@
     "picture",
     "draw"
   ],
-  "route": "make a picture, render, illustration or photo-like image from a description",
+  "route": "make a picture, render, illustration or photo-like image from a description, or change the picture that was just made",
   "hints": "\\b(images?|pictures?|photos?|illustrat\\w+|render\\w*|drawings?|draw|paint\\w*|logos?|posters?|wallpapers?|icons?|make|create|design|generate|show me)\\b|(картин|снимк|изображ|рисун|нарисув|илюстрац|рендер|лого|плакат|тапет|направи|създай|генерир|покажи)",
   "actions": [
     {
@@ -59,15 +59,106 @@
           ]
         }
       ]
+    },
+    {
+      "id": "edit",
+      "label": "Edit a picture",
+      "fields": [
+        {
+          "name": "files",
+          "type": "files",
+          "label": "Picture",
+          "accept": "image/jpeg,image/png,image/webp",
+          "required": true,
+          "help": "Up to 4. Each one gets the same change. Your own file is not touched."
+        },
+        {
+          "name": "text",
+          "type": "long",
+          "label": "What should change?",
+          "required": true,
+          "rows": 3,
+          "help": "Say what to change and what must stay the same.",
+          "examples": [
+            "Remove the people in the background. Keep everything else the same.",
+            "Make this CAD screenshot a photo of a brushed stainless steel part on a workbench, soft studio light. Keep the shape exactly.",
+            "Replace the background with plain light grey."
+          ]
+        },
+        {
+          "name": "count",
+          "type": "choice",
+          "label": "Versions of each",
+          "style": "buttons",
+          "default": "1",
+          "options": [
+            "1",
+            "2",
+            "3",
+            "4"
+          ]
+        },
+        {
+          "name": "size",
+          "type": "choice",
+          "label": "Size of the result",
+          "style": "buttons",
+          "default": "normal",
+          "options": [
+            "normal",
+            "large"
+          ],
+          "help": "Normal is about 1 megapixel. Large is 2 and takes longer."
+        }
+      ]
     }
   ],
   "job_actions": [
     {
       "id": "again",
       "label": "Run again"
+    },
+    {
+      "id": "change",
+      "label": "Edit this picture",
+      "fields": [
+        {
+          "name": "text",
+          "type": "long",
+          "label": "What should change?",
+          "required": true,
+          "rows": 3,
+          "help": "Say what to change and what must stay the same.",
+          "examples": [
+            "Make the light warmer.",
+            "Put it on a dark background."
+          ]
+        },
+        {
+          "name": "which",
+          "type": "number",
+          "label": "Picture number",
+          "default": 1,
+          "help": "Only matters when this job made more than one."
+        },
+        {
+          "name": "count",
+          "type": "choice",
+          "label": "Versions",
+          "style": "buttons",
+          "default": "1",
+          "options": [
+            "1",
+            "2",
+            "3",
+            "4"
+          ]
+        }
+      ]
     }
   ],
   "help": [
-    "image [wide|tall] [1-4] <description>  - make pictures"
+    "image [wide|tall] [1-4] <description>  - make pictures",
+    "Edit a picture: open Pictures in the app, or write what to change after a picture was made in a chat"
   ]
 }

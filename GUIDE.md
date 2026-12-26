@@ -126,7 +126,7 @@ After a copy by hand Embron doesn't have the PC's token yet. On the PC, open `%U
 |---|---|
 | **Home** | See if the PC sleeps, is ready or is working. The rings show how busy the laptop and the graphics card are, and the dots are today's reminders. Ask anything, or tap **Briefing**. Wake it, put it to sleep, or turn on **CAD mode** |
 | **Talk** | Speak with it. Opening this screen wakes the PC (you can turn that off in Settings). A part you ask for appears as a hologram you can turn. "Keep listening after an answer" makes it a conversation |
-| **Chat** | Write normally, in English or Bulgarian. The button above the message box picks the model for that chat and turns "think before answering" on or off. Parts and pictures appear in the chat, and "make the holes 8 mm" changes the last part |
+| **Chat** | Write normally, in English or Bulgarian. The button above the message box picks the model for that chat and turns "think before answering" on or off. Parts and pictures appear in the chat, and "make the holes 8 mm" changes the last part, "make the background darker" the last picture |
 | **Jobs** | Everything that was made, live progress, Cancel, Run again |
 | **Tools** | The segments: CAD parts, Drawing to part, Shop calculator, Pictures, Photo editing, Books, Notes, Reminders, Home lab, Backup and check. Also links to Open WebUI and your other apps |
 | **Settings** | Voice, its speed and the briefing's language. Sleep time, model, "think before answering", services to watch, connection check |
@@ -143,6 +143,15 @@ While it is on:
 - Embron does not put the PC to sleep, so a long calculation can run.
 
 It ends by itself when the PC has slept or restarted, and after 12 hours. Jobs that waited start then, and they can wake the PC. CAD mode only holds back Embron: a model you load in LM Studio yourself, or through Open WebUI, still takes graphics memory. ComfyUI itself keeps a small part of the card while it is open.
+
+## Edit a picture with words
+
+Open **Pictures**, tap **Edit a picture**, choose up to 4 and write what should change. The result appears next to the picture you started from. **Edit this picture** on a finished job goes on from its result, and in a chat you can write "make the background darker" after a picture.
+
+- Say what must stay: "Replace the background with light grey. Keep the part exactly as it is."
+- The picture is painted again as a whole, so small text and fine detail can change. Don't use it to prove how a real part looks.
+- The result has about 1 megapixel, or 2 with **large**. Your own file is not touched.
+- JPG, PNG and WEBP work. For RAW files and whole shoots there is **Photo editing**.
 
 ## From a drawing or a photo to a part
 

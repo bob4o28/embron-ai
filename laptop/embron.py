@@ -34,7 +34,7 @@ C = {}
 SEGMENTS = {}                     # id -> Segment, in menu order
 SEGMENT_ERRORS = {}               # folder -> why it did not load (shown in the app)
 LISTENERS = set()                 # one queue per open app (live updates)
-VERSION = "4.4"
+VERSION = "4.5"
 DB_LOCK = threading.Lock()
 DB_OPEN = {}                                          # path: connection
 WAKE = {"desktop": threading.Event(), "laptop": threading.Event()}   # poke a lane when a job is added
@@ -1185,6 +1185,10 @@ def route(job):
     if out["follow_up"] and prev and SEGMENTS.get(prev["kind"]) and SEGMENTS[prev["kind"]].has("follow_up"):
         seg = SEGMENTS[prev["kind"]]
         new = seg.mod.follow_up(prev, text, seg.ctx)
+        if isinstance(new, tuple):                    # (request, params): what the words alone can't say, such as which picture
+            new, more = new
+            job["params"] = json.dumps({**json.loads(job.get("params") or "{}"), **more})
+            update_job(job["id"], params=job["params"])
         if new:
             return prev["kind"], new
     return out["segment"], text

@@ -11,7 +11,7 @@ Answers only localhost, Tailscale (100.64.0.0/10) and private home networks, and
   GET  /jobs                      recent jobs
   GET  /jobs/<id>                 status, log, report
   GET  /jobs/<id>/files/<name>    a result file (STEP, STL, PNG, PY, MD)
-  POST /tasks    {"type": "drawing"|"image"|"photos"|"book", ...}  -> {"id": "..."}  (see tasks.py)
+  POST /tasks    {"type": "drawing"|"image"|"edit"|"photos"|"book", ...}  -> {"id": "..."}  (see tasks.py)
   POST /jobs/<id>/cancel          stop a job at its next step
   POST /uploads/<batch>/<name>    raw file body; pass "upload": "<batch>" in a task to use the files
   POST /voice/hear                raw sound -> {"text"};  /voice/say {"text","lang","voice","speed"} -> WAV;  /voice/ready

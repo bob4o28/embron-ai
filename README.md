@@ -14,7 +14,7 @@ Embron needs no cloud service or subscription. The models run in [LM Studio](htt
 - **Drawing to part**: photograph a drawing or a hand sketch. It reads the sizes, you check them next to the picture, and it builds the STEP file from the numbers you confirmed.
 - **Shop calculator**: flat lengths (DIN 6935 or your own bend table), spinning blanks, weight, press force and cost. The numbers come from formulas, not from the model, and it works while the PC sleeps.
 - **CAD mode**: one tap keeps Embron off the PC's graphics card while you work in CAD or play a game. Jobs wait in line, and another tap brings Embron back.
-- **Pictures** with FLUX.2 in ComfyUI.
+- **Pictures** with FLUX.2 in ComfyUI: made from a description, or a picture of yours changed with words ("put it on a dark background").
 - **Books**: questions answered from documents you loaded into LightRAG.
 - **Quick answers**: the time, sums, timers and what is running, at once and without waking the PC.
 - **Briefing**: one tap, and it tells you what is running, what finished and what is next today.
@@ -59,6 +59,7 @@ python3 tests/test_security.py      any Python 3
 python3 tests/test_words.py         any Python 3
 python3 tests/test_gpu.py           any Python 3
 python3 tests/test_mode.py          any Python 3
+python3 tests/test_edit.py          needs Pillow
 python3 tests/test_backup.py        any Python 3, on Linux
 python3 tests/test_calc.py          any Python 3
 python tests/test_runner.py         a Python that has CadQuery

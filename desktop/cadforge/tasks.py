@@ -3,6 +3,7 @@ it frees what the other apps hold first (LM Studio models or ComfyUI's models).
 
   drawing read a drawing or a photo of one: the sizes to confirm (drawing.py)
   image   text to image with ComfyUI (FLUX.2 Klein 4B, the same model Open WebUI uses)
+  edit    change pictures with words in ComfyUI: one instruction for each picture sent (the same FLUX.2 Klein 4B)
   photos  edit photos with your LightCraft AI editor
   book    ask a question about the books in LightRAG
 
@@ -123,44 +124,137 @@ def klein_prompt(text, width, height, seed, conf):
 SIZES = {"square": (1024, 1024), "wide": (1344, 768), "landscape": (1216, 832), "tall": (768, 1344), "portrait": (832, 1216)}
 
 
-def run_image(p, outdir, log, conf):
-    url = cfg(conf, "comfy_url")
+def start_comfy(log, conf):
     d = cfg(conf, "comfy_dir")
-    start_and_wait(url + "/system_stats",
+    start_and_wait(cfg(conf, "comfy_url") + "/system_stats",
                    [os.path.join(d, "python_embeded", "python.exe"), "-s", os.path.join("ComfyUI", "main.py"),
                     "--windows-standalone-build", "--listen", "127.0.0.1", "--port", "8188", "--disable-auto-launch"],
                    d, log, "ComfyUI")
     free_lmstudio(conf, log)
+
+
+def comfy_picture(graph, path, conf):
+    """Run one graph in ComfyUI and save the picture it makes as path."""
+    url = cfg(conf, "comfy_url")
+    pid = http(url + "/prompt", {"prompt": graph, "client_id": "embron"})["prompt_id"]
+    t0 = time.time()
+    while time.time() - t0 < 600:
+        time.sleep(2)
+        hist = http(f"{url}/history/{pid}")
+        if pid in hist:
+            break
+    else:
+        raise RuntimeError("ComfyUI took longer than 10 minutes")
+    st = hist[pid].get("status", {})
+    if st.get("status_str") == "error":
+        msgs = [m for m in st.get("messages", []) if m[0] == "execution_error"]
+        raise RuntimeError("ComfyUI error: " + (msgs[0][1].get("exception_message", "") if msgs else "unknown"))
+    for node in hist[pid]["outputs"].values():
+        for img in node.get("images", []):
+            q = urllib.parse.urlencode({"filename": img["filename"], "subfolder": img.get("subfolder", ""), "type": img.get("type", "output")})
+            with open(path, "wb") as f:
+                f.write(http(f"{url}/view?{q}", timeout=60))
+            return
+    raise RuntimeError("ComfyUI finished without a picture")
+
+
+def how_many(p):
+    return max(1, min(int(p.get("count") or 1), 4))
+
+
+def run_image(p, outdir, log, conf):
+    start_comfy(log, conf)
     w, h = SIZES.get(str(p.get("size") or "square"), SIZES["square"])
-    n = max(1, min(int(p.get("count") or 1), 4))
-    files = []
-    for i in range(n):
-        seed = random.randint(1, 2 ** 48)
-        r = http(url + "/prompt", {"prompt": klein_prompt(p["prompt"], w, h, seed, conf), "client_id": "embron"})
-        pid = r["prompt_id"]
-        log(f"Image {i + 1}/{n} queued in ComfyUI")
+    n, files = how_many(p), []
+    for i in range(1, n + 1):
+        log(f"Image {i}/{n} queued in ComfyUI")
         t0 = time.time()
-        while time.time() - t0 < 600:
-            time.sleep(2)
-            hist = http(f"{url}/history/{pid}")
-            if pid in hist:
-                break
-        else:
-            raise RuntimeError("ComfyUI took longer than 10 minutes")
-        st = hist[pid].get("status", {})
-        if st.get("status_str") == "error":
-            msgs = [m for m in st.get("messages", []) if m[0] == "execution_error"]
-            raise RuntimeError("ComfyUI error: " + (msgs[0][1].get("exception_message", "") if msgs else "unknown"))
-        for node in hist[pid]["outputs"].values():
-            for img in node.get("images", []):
-                q = urllib.parse.urlencode({"filename": img["filename"], "subfolder": img.get("subfolder", ""), "type": img.get("type", "output")})
-                name = f"image-{i + 1}.png"
-                open(os.path.join(outdir, name), "wb").write(http(f"{url}/view?{q}", timeout=60))
-                files.append(name)
-        log(f"Image {i + 1}/{n} done ({time.time() - t0:.0f} s)")
+        comfy_picture(klein_prompt(p["prompt"], w, h, random.randint(1, 2 ** 48), conf), os.path.join(outdir, f"image-{i}.png"), conf)
+        files.append(f"image-{i}.png")
+        log(f"Image {i}/{n} done ({time.time() - t0:.0f} s)")
     free_comfy(conf)
-    return {"status": "done" if files else "failed", "files": files,
+    return {"status": "done", "files": files,
             "summary": f"{len(files)} image(s), {w}x{h}, FLUX.2 Klein 4B. Prompt: {p['prompt']}"}
+
+
+# ------------------------------------------------------------------ edit (ComfyUI)
+EDIT_MAX = 4                                          # pictures in one job
+EDIT_AREA = {"normal": 1024 * 1024, "large": 2 * 1024 * 1024}
+
+
+def klein_edit(text, picture, width, height, seed, conf):
+    """The same graph with a picture to start from: FLUX.2 sees it as a reference while it paints."""
+    g = klein_prompt(text, width, height, seed, conf)
+    g["14"] = {"class_type": "LoadImage", "inputs": {"image": picture}}
+    g["15"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["14", 0], "vae": ["3", 0]}}
+    g["16"] = {"class_type": "ReferenceLatent", "inputs": {"conditioning": ["4", 0], "latent": ["15", 0]}}
+    g["17"] = {"class_type": "ReferenceLatent", "inputs": {"conditioning": ["5", 0], "latent": ["15", 0]}}
+    g["6"]["inputs"].update(positive=["16", 0], negative=["17", 0])
+    return g
+
+
+def edit_size(w, h, area):
+    """The size FLUX.2 works in: the shape of the picture, about this many pixels, sides in steps of 16."""
+    k = (area / (w * h)) ** 0.5
+    return tuple(max(256, round(x * k / 16) * 16) for x in (w, h))
+
+
+def open_picture(path, area):
+    """A picture as it looks on the phone (turned upright, no transparency), in the size FLUX.2 works in."""
+    from PIL import Image, ImageOps
+    try:
+        im = ImageOps.exif_transpose(Image.open(path, formats=["JPEG", "PNG", "WEBP", "BMP", "TIFF"]))
+    except Exception:
+        raise RuntimeError(f"{os.path.basename(path)} can't be opened. Send a JPG, PNG or WEBP picture.")
+    if max(im.size) > 4 * min(im.size):
+        raise RuntimeError(f"{os.path.basename(path)} is too long and narrow. Cut it to a more even shape first.")
+    if im.mode in ("RGBA", "LA", "P"):                # a transparent background would turn black
+        im = im.convert("RGBA")
+        im = Image.alpha_composite(Image.new("RGBA", im.size, "white"), im)
+    return ImageOps.fit(im.convert("RGB"), edit_size(*im.size, area), Image.LANCZOS)
+
+
+def lend(path, name, conf):
+    """Hand a picture to ComfyUI. It goes in its temp folder, which ComfyUI empties itself."""
+    mark = "embron" + os.urandom(12).hex()
+    part = lambda head, body: f"--{mark}\r\nContent-Disposition: form-data; {head}\r\n\r\n".encode() + body + b"\r\n"
+    with open(path, "rb") as f:
+        body = (part(f'name="image"; filename="{name}"', f.read()) + part('name="type"', b"temp") + part('name="overwrite"', b"true") +
+                f"--{mark}--\r\n".encode())
+    req = urllib.request.Request(cfg(conf, "comfy_url") + "/upload/image", data=body, headers={"Content-Type": f"multipart/form-data; boundary={mark}"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.loads(r.read())["name"] + " [temp]"
+
+
+def run_edit(p, outdir, log, conf):
+    text = str(p.get("prompt") or "").strip()
+    d = p.get("upload_dir")
+    sent = [os.path.join(d, f) for f in sorted(os.listdir(d))] if d and os.path.isdir(d) else []
+    if not text or not sent:
+        raise RuntimeError("An edit needs a picture and a few words about what to change.")
+    if len(sent) > EDIT_MAX:
+        raise RuntimeError(f"Send up to {EDIT_MAX} pictures at a time.")
+    area = EDIT_AREA.get(str(p.get("size")), EDIT_AREA["normal"])
+    before = []
+    for i, path in enumerate(sent, 1):                # all of them first: a file that can't be opened should not cost any waiting
+        im = open_picture(path, area)
+        im.save(os.path.join(outdir, f"before-{i}.jpg"), quality=95)
+        before.append((f"before-{i}.jpg", im.size))
+    start_comfy(log, conf)
+    each = how_many(p)
+    n, files = each * len(before), []
+    for name, (w, h) in before:
+        lent = lend(os.path.join(outdir, name), f"embron-{os.path.basename(outdir)}-{name}", conf)
+        for _ in range(each):
+            i = len(files) + 1
+            log(f"Picture {i}/{n} queued in ComfyUI")
+            t0 = time.time()
+            comfy_picture(klein_edit(text, lent, w, h, random.randint(1, 2 ** 48), conf), os.path.join(outdir, f"image-{i}.png"), conf)
+            files.append(f"image-{i}.png")
+            log(f"Picture {i}/{n} done ({time.time() - t0:.0f} s)")
+    free_comfy(conf)
+    return {"status": "done", "files": files + [name for name, _ in before],
+            "summary": f"{n} edited picture{'s' if n > 1 else ''}, {before[0][1][0]}x{before[0][1][1]}, FLUX.2 Klein 4B. The picture you started from is shown last."}
 
 
 # ------------------------------------------------------------------ photos (LightCraft AI editor)
@@ -295,7 +389,7 @@ def run_drawing(p, outdir, log, conf):
     return drawing.run(p, outdir, log, conf)
 
 
-RUNNERS = {"drawing": run_drawing, "image": run_image, "photos": run_photos, "book": run_book}
+RUNNERS = {"drawing": run_drawing, "image": run_image, "edit": run_edit, "photos": run_photos, "book": run_book}
 
 
 def load_runners():
