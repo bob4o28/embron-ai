@@ -359,3 +359,11 @@ def card(ctx):
 def briefing(ctx, lang):
     """Only what needs you, and not what the Home lab segment says already."""
     return [f"{r['name']}: {r['text']}." if lang == "en" else r["bg"] for r in last_rows(ctx) if r["tell"]][:3] or None
+
+
+def about(ctx):
+    """For questions about Embron itself: the newest copy, and what the last self-check found."""
+    mine, rows = on_laptop(ctx), last_rows(ctx)
+    bad = [f"{r['name']}: {r['text']}" for r in rows if r["ok"] is False]
+    return [f"The newest backup of notes, chats and settings is from {time.strftime('%d %b, %H:%M', time.localtime(backup.made_at(mine[0])))}." if mine else "There is no backup yet."] + \
+           ([f"The self-check found a problem. {b}." for b in bad] or ["The last self-check found no problem."] if rows else [])

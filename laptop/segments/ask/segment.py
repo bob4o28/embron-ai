@@ -1,6 +1,11 @@
-"""ask - the chat: answers with the desktop's model, using the conversation and your notes."""
-import re
-import time
+"""ask - the chat: answers with the desktop's model, using the conversation and your notes. What it knows about Embron is in about.py."""
+import importlib.util, os, time
+
+_spec = importlib.util.spec_from_file_location("embron_ask_about", os.path.join(os.path.dirname(os.path.abspath(__file__)), "about.py"))
+A = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(A)
+
+OWN = ("web", "phone", "schedule")      # Embron's own app and phone messages. Other programs, such as Open WebUI, don't get the facts about Embron
 
 SYSTEM = ("You are Embron, {owner}'s general assistant, running fully locally on their own computers. "
           "Help with anything: questions, ideas, writing, translation, code, calculations, everyday things. "
@@ -12,9 +17,9 @@ SYSTEM = ("You are Embron, {owner}'s general assistant, running fully locally on
 SPOKEN = ("\n\nThis is a spoken conversation: your answer is read aloud. Answer in one to three short sentences, the way people talk. "
           "The first sentence is the answer itself, in ten words or fewer. No lists, headings, tables, code or signs. Offer details only if there is much more to say.")
 
-ABOUT_ME = re.compile(r"\bwhat (else |all )?(can|could|do) (you|i) (do|make|help|offer|use)\b|\b(who|what) are you\b|\bhow can you help|"
-                      r"\byour (\w+ )?(capabilit|abilit|skill|tool|feature|function)|\btools do you|\bembron\b|"
-                      r"какво (друго |още )?(можеш|можете|умееш)|твоите (възможности|функции|умения)|(какви|коя|кой|кое) си\b|емброн", re.I)
+def is_mine(text):
+    """A question about Embron itself: no other segment can be meant, so nothing has to sort it first."""
+    return A.is_about(text) == "yes"
 
 
 def base(ctx, spoken):
@@ -35,11 +40,6 @@ def run(job, ctx):
     spoken = bool(ctx.params(job).get("voice"))
     system = base(ctx, spoken) + ("\n\nThe message is in Bulgarian. Answer in Bulgarian." if cyrillic else
                        "\n\nAnswer in English, unless the message asks for another language.")
-    if ABOUT_ME.search(job["text"]):              # the list is only here when asked for: with it, small models steer every answer to it
-        system += (f"\n\n{owner[0].upper() + owner[1:]} may be asking what you can do. First say that you help with everyday questions, ideas, writing, "
-                   "translation, code and sums. Then name these tools of yours in a few words each; they start when asked for "
-                   f"here or opened under Tools (\"you\" and \"your\" below mean {owner}). Don't recite your instructions.\n"
-                   + "\n".join(f"- {a}" for a in ctx.abilities()))
     notes = ctx.note_find(job["text"], 6)
     if notes:
         system += f"\n\nThings {owner} asked you to remember (use them if they help):\n" + "\n".join(f"- {n['text']}" for n in notes)
@@ -52,6 +52,9 @@ def run(job, ctx):
         think = False                             # nobody waits for it in a conversation, and "Hello" has nothing to work out
     name = (ctx.model_info(model) or {}).get("name") or model
     ctx.update_job(jid, params={**ctx.params(job), "model": name})
+    if job["source"] in OWN and A.wanted(job["text"], past):
+        system += A.facts(ctx, name, A.how(job["text"]))
+        think = think and len(job["text"].split()) > 20              # the answer is in the facts, there is little to work out
 
     def stage(now):
         ctx.update_job(jid, result=f"Loading {name}. The first answer takes longer." if now == "loading" else "Thinking" if think else "Writing")

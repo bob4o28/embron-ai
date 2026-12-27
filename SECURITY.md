@@ -33,6 +33,8 @@ Embron is made for one household, inside a private Tailscale network. It is not 
 
 **CAD scripts written by the model** run in a separate process with three layers: the source is checked first, the script gets only stand-ins with geometry functions, and Python itself refuses files, programs and the network while it runs. `tests/test_runner.py` tries to break each layer.
 
+**What Embron says about itself** is read from the running system when you ask. It holds what the app shows anyway: segments, models, settings and the state of the two machines. Addresses, computer names and tokens are not in it, and `tests/test_about.py` checks that. A question from another program, such as Open WebUI, does not get it.
+
 **Phone messages**: Embron only takes orders from ntfy when a token is set.
 
 ## What is not protected

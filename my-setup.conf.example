@@ -9,6 +9,8 @@ LAPTOP=
 # --- for the laptop (/etc/embron.conf explains each one)
 OWNER_NAME=
 CHAT_MODEL=qwen/qwen3.5-9b
+# what each model is for, e.g. qwen/qwen3.5-9b = everyday questions; some-big-model = hard questions
+MODEL_ROLES=
 NTFY_URL=
 NTFY_TOKEN=
 LINKS=

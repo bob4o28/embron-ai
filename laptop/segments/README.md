@@ -49,6 +49,8 @@ All functions are optional. `job` is a dict with `id`, `text`, `status`, `source
 | `api(method, path, body, ctx)` | Data for your own screen, at `/api/s/<id>/x/<path>` |
 | `card(ctx)` | A card on the home screen: `{"title": ..., "lines": [[left, right], ...]}`. Add `"marks": [8.5, 17]` (hours of the day) to put dots on the 24-hour dial |
 | `briefing(ctx, lang)` | A list of short sentences for the spoken briefing, in `"en"` or `"bg"`. Return `None` when there is nothing to say |
+| `about(ctx)` | A list of short English sentences about how your segment is now ("The last backup was at 3:00."). Embron uses them when somebody asks about Embron itself. The name, `about`, `help` and short settings from `segment.json` are used without this |
+| `is_mine(text)` | `True` when a message can only be meant for this segment, so nothing has to sort it first |
 | `background(ctx)` | Its own thread from the start: watchers, timers |
 | `setup(ctx)` | Once at the start: create a table, check a setting |
 

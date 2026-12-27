@@ -16,6 +16,7 @@ Embron needs no cloud service or subscription. The models run in [LM Studio](htt
 - **CAD mode**: one tap keeps Embron off the PC's graphics card while you work in CAD or play a game. Jobs wait in line, and another tap brings Embron back.
 - **Pictures** with FLUX.2 in ComfyUI: made from a description, or a picture of yours changed with words ("put it on a dark background").
 - **Books**: questions answered from documents you loaded into LightRAG.
+- **It knows itself**: ask what it is, how it is built, which models it uses, how it is set or what is running. The facts come from the running system at that moment, and only Embron has them, not the same model in another program.
 - **Quick answers**: the time, sums, timers and what is running, at once and without waking the PC.
 - **Briefing**: one tap, and it tells you what is running, what finished and what is next today.
 - **Notes, reminders and a home lab view**, with messages to your phone through your own ntfy server.
@@ -57,6 +58,7 @@ Everything Embron can do is a **segment**: one folder with a `segment.json`, and
 ```
 python3 tests/test_security.py      any Python 3
 python3 tests/test_words.py         any Python 3
+python3 tests/test_about.py         any Python 3
 python3 tests/test_gpu.py           any Python 3
 python3 tests/test_mode.py          any Python 3
 python3 tests/test_edit.py          needs Pillow

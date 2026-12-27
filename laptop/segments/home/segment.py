@@ -108,6 +108,15 @@ def briefing(ctx, lang):
     return out or ["Everything at home is running normally." if en else "Вкъщи всичко работи нормално."]
 
 
+def about(ctx):
+    """For questions about Embron itself: this laptop, without asking the services (that can take seconds)."""
+    du, b, c, mains = shutil.disk_usage("/"), battery(), cpu_temp(), on_mains()
+    names = [i.split("|", 1)[0].strip() for i in (ctx.conf.get("HOME_CHECKS") or "").split(";") if "|" in i]
+    return [f"The laptop's disk has {du.free / 1e9:.0f} of {du.total / 1e9:.0f} GB free" + (f", its processor is at {c:.0f} °C" if c else "") + "."] + \
+           ([f"The laptop's battery is at {b['capacity']}%" + ("" if mains is None else ", on mains power" if mains else ", without mains power") + "."] if b and b["capacity"] is not None else []) + \
+           ([f"Services the Home lab page checks: {', '.join(names)}."] if names else [])
+
+
 def api(method, path, body, ctx):
     """The Home lab screen (ui.js): /api/s/home/x/now."""
     return snapshot(ctx) if path == "now" and method == "GET" else None

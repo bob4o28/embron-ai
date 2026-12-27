@@ -34,7 +34,8 @@ C = {}
 SEGMENTS = {}                     # id -> Segment, in menu order
 SEGMENT_ERRORS = {}               # folder -> why it did not load (shown in the app)
 LISTENERS = set()                 # one queue per open app (live updates)
-VERSION = "4.5"
+VERSION = "4.6"
+STARTED = time.time()
 DB_LOCK = threading.Lock()
 DB_OPEN = {}                                          # path: connection
 WAKE = {"desktop": threading.Event(), "laptop": threading.Event()}   # poke a lane when a job is added
@@ -61,6 +62,8 @@ CORE_SETTINGS = [
      "help": "Only if Embron woke it. 0 turns it off."},
     {"key": "CHAT_MODEL", "label": "Model for new chats", "type": "model", "help": "You can pick another one inside each chat."},
     {"key": "CHAT_THINK", "label": "Think before answering in new chats", "type": "switch", "help": "Better with numbers, but slower."},
+    {"key": "MODEL_ROLES", "label": "What each model is for", "type": "long",
+     "help": "Embron says this when you ask about its models. One line for each: model = what for, e.g. qwen/qwen3.5-9b = everyday questions"},
     {"key": "GPU_IDLE_MIN", "label": "Free the graphics card after", "unit": "idle minutes", "type": "number",
      "help": "The chat model then leaves it. It needs about 10 seconds to come back. A game or another program that needs the memory gets it at once."},
     {"key": "TALK_WAKES", "label": "Opening Talk wakes the PC", "type": "switch", "help": "The PC and the chat model get ready while you start to speak."},
@@ -83,7 +86,7 @@ def load_conf(path):
             "NTFY_ATTACH": "1", "KEEP_DAYS": "0", "PUBLIC_URL": "", "AUTO_SLEEP_MIN": "20",
             "BOOT_WAIT_S": "240", "SEGMENTS_OFF": "", "LINKS": "", "CHAT_THINK": "1", "OWNER_NAME": "",
             "VOICE": next(iter(VOICES)), "VOICE_SPEED": "Normal", "BRIEF_LANG": "English",
-            "GPU_IDLE_MIN": "3", "TALK_WAKES": "1", "VOICE_PC": "1"}
+            "MODEL_ROLES": "", "GPU_IDLE_MIN": "3", "TALK_WAKES": "1", "VOICE_PC": "1"}
     try:
         for line in open(path, encoding="utf-8-sig"):
             m = re.match(r'\s*([A-Z_][A-Z0-9_]*)=(?:"([^"]*)"|\'([^\']*)\'|([^\s#]*))', line)
@@ -710,6 +713,29 @@ def briefing(lang=None):
     return " ".join(out)
 
 
+def system():
+    """What Embron is made of and how it is now, for questions about Embron itself (segments/ask/about.py). Only what the app
+    shows anyway: no addresses, names of computers or tokens. Every segment can add its own sentences with about(ctx)."""
+    shown = lambda sp: ("on" if C.get(sp["key"]) == "1" else "off") if sp["type"] == "switch" else f"{C.get(sp['key'], '')} {sp.get('unit', '')}".strip()
+    live = []
+    for s in SEGMENTS.values():
+        if s.has("about"):
+            try:
+                live += s.mod.about(s.ctx) or []
+            except Exception as e:
+                print(f"about {s.id}: {e}", flush=True)
+    secs = time.time() - STARTED
+    return {"version": VERSION, "owner": C["OWNER_NAME"] or "the owner", "conf": {k: C[k] for k in ("CHAT_MODEL", "MODEL_ROLES", "VOICE")},
+            "segments": [{"id": s.id, "name": s.name, "about": s.man.get("about"), "needs": s.needs} for s in SEGMENTS.values()],
+            "errors": dict(SEGMENT_ERRORS), "models": chat_models()["models"] if STATE["desktop"] else json.loads(kv_get("models") or "[]"),
+            "settings": [(sp["label"], shown(sp)) for _, _, specs in setting_specs() for sp in specs
+                         if sp["type"] not in ("long", "model") and C.get(sp["key"], "") != ""],
+            "help": [x for s in SEGMENTS.values() for x in s.man.get("help") or []],
+            "desktop": STATE["desktop"], "can_wake": bool(C["DESKTOP_MAC"] or C["WAKE_CMD"]), "phone": bool(C["NTFY_URL"]), "voice": voice_has(),
+            "notes": sql("SELECT COUNT(*) AS n FROM notes", one=True)["n"], "others": max(0, pending_count() - 1),      # without the question itself
+            "up": f"{secs / 86400:.1f} days" if secs > 86400 else f"{secs / 3600:.1f} hours" if secs > 3600 else f"{secs / 60:.0f} minutes", "live": live}
+
+
 def power_manager():
     """Put the desktop back to sleep when Embron woke it and nobody is using it."""
     while True:
@@ -927,8 +953,7 @@ class Ctx:
     ensure_desktop = staticmethod(ensure_desktop)
     chat_prefs = staticmethod(chat_prefs)
     model_info = staticmethod(model_info)
-    abilities = staticmethod(lambda: [f"{s.name}: {s.man['about']}" for s in SEGMENTS.values()
-                                      if s.man.get("about") and not s.man.get("hidden")])
+    system = staticmethod(system)
     briefing = staticmethod(briefing)
     desktop_task = staticmethod(desktop_task)
     job_url = staticmethod(job_url)
@@ -1157,6 +1182,8 @@ def route(job):
     In a chat it also sees the last job, so "make the holes 8 mm" changes the part just made."""
     text = job["text"]
     for sid, seg in SEGMENTS.items():
+        if seg.runs and seg.has("is_mine") and seg.mod.is_mine(text):
+            return sid, text
         if seg.man.get("keywords") and seg.runs and re.search(seg.man["keywords"], text, re.I):
             return sid, text
     ids = [i for i, s in SEGMENTS.items() if s.runs and s.man.get("route")]

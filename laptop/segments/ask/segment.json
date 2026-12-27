@@ -11,7 +11,7 @@
     "ask",
     "q"
   ],
-  "route": "answer a question, explain something, give advice, calculate, translate or write a short text",
+  "route": "answer a question, explain something, give advice, calculate, translate or write a short text, or say what Embron itself is, can do, uses or is set to",
   "help": [
     "ask <question>  - answer with the desktop model (uses your notes)"
   ]

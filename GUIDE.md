@@ -131,6 +131,14 @@ After a copy by hand Embron doesn't have the PC's token yet. On the PC, open `%U
 | **Tools** | The segments: CAD parts, Drawing to part, Shop calculator, Pictures, Photo editing, Books, Notes, Reminders, Home lab, Backup and check. Also links to Open WebUI and your other apps |
 | **Settings** | Voice, its speed and the briefing's language. Sleep time, model, "think before answering", services to watch, connection check |
 
+## Ask Embron about itself
+
+"What are you?", "How are you built?", "Which model are you using?", "What version are you?", "Is CAD mode on?", "Какво можеш да правиш?" Type it or say it. Embron looks at itself first (its version, segments, models, settings, backups and what is running) and gives those facts to the model together with your question, so the answer is right again after an update or a changed setting.
+
+- Only Embron's own app and phone messages do this. The same model in LM Studio or Open WebUI knows nothing about it.
+- Under Settings, **What each model is for**, write your own division, one line for each model: `qwen/qwen3.5-9b = everyday questions`. Embron tells you about it; it does not switch models by itself.
+- The chat model needs the PC, so in CAD mode these questions are refused like any other chat question. "status" and "help" always work.
+
 ## CAD mode: the whole graphics card for you
 
 Before you open a big assembly or a game, tap **CAD mode** on Home, or say "CAD mode" or "game mode" ("режим CAD", "режим игра"). To end it, tap **Bring Embron back** or say "Embron back" ("върни Емброн").

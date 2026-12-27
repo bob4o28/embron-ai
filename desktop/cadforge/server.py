@@ -197,7 +197,9 @@ class H(BaseHTTPRequestHandler):
                                    "busy": working(), "hold": llm.held(), "model_in": llm.USED["model"], "voice": voice.installed(),
                                    "queue": Q.qsize(), "idle_s": idle_seconds(), "vram_free_mb": gpu and gpu["free_mb"], "gpu": gpu,
                                    "inbox": CONF.get("inbox_dir"), "disks": backup.disks([os.environ.get("SystemDrive", "") + os.sep, CONF["jobs_dir"]]),
-                                   "tasks": ["cad"] + sorted(tasks.RUNNERS), "host": os.environ.get("COMPUTERNAME")})
+                                   "tasks": ["cad"] + sorted(tasks.RUNNERS),
+                                   "uses": {"cad": CONF["model"], "vision": CONF.get("vision_model") or CONF["model"],
+                                            "image": re.sub(r"\.(safetensors|gguf)$", "", os.path.basename(tasks.cfg(CONF, "image_model")))}, "host": os.environ.get("COMPUTERNAME")})
         if p == "/llm/models":
             try:
                 return self.send(200, {"models": llm.models(CONF)})

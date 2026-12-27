@@ -47,7 +47,7 @@ if [[ -f $HERE/from-desktop.txt ]]; then
     [[ -n $v && $v != *'"'* ]] || continue
     case $k in
       CADFORGE_TOKEN) [[ $v =~ ^[A-Za-z0-9_-]{16,}$ ]] && setc CADFORGE_TOKEN "$v" && ok "desktop token saved" ;;
-      DESKTOP_IP|DESKTOP_MAC|WOL_BROADCAST|CADFORGE_URL|OWNER_NAME|CHAT_MODEL|NTFY_URL|NTFY_TOKEN|NTFY_TOPIC|LINKS|HOME_CHECKS|SEGMENTS_OFF)
+      DESKTOP_IP|DESKTOP_MAC|WOL_BROADCAST|CADFORGE_URL|OWNER_NAME|CHAT_MODEL|MODEL_ROLES|NTFY_URL|NTFY_TOKEN|NTFY_TOPIC|LINKS|HOME_CHECKS|SEGMENTS_OFF)
         # settings you already have are never changed here
         if [[ -n $NEW || -z $(getc "$k") ]]; then setc "$k" "$v" && ok "$k saved"; fi ;;
     esac || true

@@ -211,3 +211,9 @@ def briefing(ctx, lang):
     if not items:
         return ["There are no more reminders today." if lang == "en" else "Днес няма повече напомняния."]
     return [f"{'At' if lang == 'en' else 'В'} {dt.datetime.fromtimestamp(r['next_ts']):%H:%M}: {r['text']}." for r in items]
+
+
+def about(ctx):
+    """For questions about Embron itself."""
+    n = ctx.sql("SELECT COUNT(*) AS n FROM schedules", one=True)["n"]
+    return [f"Reminders and schedules set: {n}."]
